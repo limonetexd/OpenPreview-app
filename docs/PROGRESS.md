@@ -5,7 +5,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 ## Milestones
 - [x] M0 — Environment and skeleton
 - [x] M1 — PreviewCore port (algorithms + tests) — colour cross-check against macOS renders pending (needs the Mac)
-- [ ] M2 — Image codecs (WIC)
+- [x] M2 — Image codecs (WIC)
 - [ ] M3 — Image window
 - [ ] M4 — Panels
 - [ ] M5 — PDF engine (MuPDF)
@@ -17,8 +17,8 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-M2: WIC codec implementing `PreviewCore.IImageCodec` (new project or inside the app layer — PreviewCore stays
-platform-neutral). First port the codec tests listed under "Swift tests not ported yet".
+M3: image window (`macos/Sources/OpenPreview/ImageContent.swift`, `reference/compare/image-canvas.md`). Set
+`ImageCodec.Default = WicImageCodec.Shared` at start-up; HEIC rotate/flip must fall back to re-encoding (see Known problems).
 
 ## Decisions
 | Date | Decision | Why |
@@ -33,6 +33,10 @@ platform-neutral). First port the codec tests listed under "Swift tests not port
 | 2026-11-23 | `IDrawingContext` abstraction; `MarkupRenderer` draws through it. Software canvas skips text unless an `ITextRasterizer` is supplied | Plan M1.7. The app (M3) adds a Direct2D/Win2D context for screen and can use it for saving so text matches. |
 | 2026-11-23 | Colour filters run in linear-light extended sRGB, clamped once at the end | That is what Core Image's default context does, so it matches the macOS port. Levels and contrast therefore act on linear values, as on macOS (consequence inherited from the reference). |
 | 2026-11-23 | `ColorAdjustments`, `MarkupShape` are immutable records (`with` to edit); `ImageFrame` is a class with `Clone()` | Value semantics of the Swift structs for undo snapshots. |
+
+| 2026-11-23 | New projects `OpenPreview.Imaging` (WIC codec, `WicImageCodec : IImageCodec`) and `OpenPreview.Imaging.Tests` | PreviewCore stays platform-neutral. CsWin32 with `allowMarshaling: false` (raw COM pointers). |
+| 2026-11-23 | Metadata is parsed and written by pure C# in `PreviewCore/Metadata` (EXIF/TIFF, JPEG segments, PNG chunks, IPTC, ICC, XMP, HEIF boxes); WIC does pixels and colour | WIC cannot read PNG eXIf and has no in-place edit for HEIF; byte-level edits keep GPS removal and orientation changes lossless and same-size. |
+| 2026-11-23 | Written EXIF is Motorola byte order (as ImageIO writes it); output files are untagged sRGB | Pixels are sRGB RGBA8. ImageIO probably embeds an sRGB profile (not verified). |
 
 ## Toolchain (checked 2026-11-23)
 | Item | State |
@@ -62,7 +66,9 @@ ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM6
 | `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe` |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8), empty WinExe |
 | `windows/src/OpenPreview.ShellExt` | Preview handler + thumbnail provider (M9), empty |
+| `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits |
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
+| `windows/tests/OpenPreview.Imaging.Tests` | Codec tests (WIC, needs Windows) |
 | `windows/tests/Fixtures` | Copy of `macos/Tests/Fixtures` (same SHA-256), read-only attribute set. Tests copy before writing |
 
 ## Milestone log
@@ -120,7 +126,42 @@ Swift tests not ported yet:
 | testPNGRoundTripKeepsAlphaAndJPEGFlattens, testOrientedJPEGHasOpaqueEdges, testCopyLosslesslyDropsGPSAndKeepsPixels, the copyLosslessly half of testOrientationDetectionAndComposition, testPastedImageShapeRendersIntoFlattenedImage with real PNG data | M2 |
 | testImagesToPDFUsesDPI, testRedactionRemovesOnlyCoveredText | M5 |
 
+### M2 — Image codecs (done 2026-11-23)
+Verified on the PC: `dotnet test OpenPreview.sln` → PreviewCore.Tests 83 passed, OpenPreview.Imaging.Tests 47 passed,
+0 failed, 0 skipped. `dotnet build OpenPreview.sln` → 0 warnings, 0 errors. App launch check (unchanged app): window
+"OpenPreview", Responding=True, closed with exit code 0. The app does not use the codec yet (M3).
+- Swift ports: testPNGRoundTripKeepsAlphaAndJPEGFlattens, testOrientedJPEGHasOpaqueEdges,
+  testCopyLosslesslyDropsGPSAndKeepsPixels, copyLosslessly half of testOrientationDetectionAndComposition,
+  testPastedImageShapeRendersIntoFlattenedImage (real PNG).
+- Acceptance: exact round trip PNG/TIFF/BMP (alpha incl.), GIF for few colours, JPEG close; JPEG flattens on white;
+  GPS removal keeps pixels bit-identical (JPEG, PNG, TIFF, HEIC, fixture) and same size where in place; JPEG rotation
+  changes only the tag (size within 300 bytes, pixels = rotation of the original); multi-page TIFF round trip.
+- Also: metadata write+read (TIFF/EXIF/GPS/IPTC keywords, DPI) for JPEG/PNG/TIFF, HEIC EXIF, animated GIF (delays,
+  loop count, transparency), GIF compositing with offsets/disposal 2/3, ICC profiles converted to sRGB (JPEG/PNG),
+  WebP EXIF/XMP in-place edits, missing-codec messages, export list order.
+- Codecs on this PC: BMP, GIF, ICO, JPEG, PNG, TIFF, DNG, JPEG XR, DDS, HEIF/AVIF, WebP, Raw, JPEG XL decoders;
+  BMP, GIF, JPEG, PNG, TIFF, JPEG XR, DDS, HEIF, JPEG XL encoders. Export list: HEIC, JPEG, PNG, TIFF, GIF, BMP
+  (Preview's order; JPEG XL not offered because Preview can't write it; PDF comes with M5).
+
+Observed WIC facts (Windows 11, this PC): PNG eXIf not exposed (shows as unknown block); GIF graphic control
+extension must be set before WriteSource; HEIF encoder stores /heifProps/Orientation as an irot box and drops EXIF 274;
+HEIF decoder applies irot itself and reports orientation 1 (so no EXIF orientation is applied to HEIF); HEIF fast
+metadata encoder fails with 0x88982F81; HEIF decodes to a 10-bit format (Depth taken from the pixi box).
+
+Inferred (not verified against Preview/ImageIO): DPI rounding of metric values (within 0.05 → integer), JFIF density
+before EXIF resolution, TIFF written uncompressed unless {TIFF} Compression says otherwise, GIF frames returned
+composited (disposal 2 clears to transparent), GIF delay clamp (≤ 10 ms → 100 ms), GIF encode (median-cut palette,
+error diffusion, alpha < 50 % transparent, disposal 2 for animations), EXIF orientation applied for WebP, IPTC without
+charset read as UTF-8 else Latin-1, ProfileName "sRGB IEC61966-2.1" for EXIF colour space 1 without a profile.
+
 ## Known problems / open items
+- HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
+  re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
+- PNG/TIFF/BMP/GIF orientation changes re-encode at 8 bits (lossless only for 8-bit sRGB sources).
+- PNG keywords are not written (PNG has no IPTC block; what ImageIO does is unknown). HEIC IPTC not written.
+- Re-encoding drops XMP, maker notes and other unmodelled metadata (only the property dictionary is written).
+- CMYK without a profile is converted naively by WIC; PNG gAMA/cHRM ignored; APNG shows the first frame only.
+- WIC JPEG quality scale differs from ImageIO's, so the same slider value gives other file sizes.
 - MSIX packaging not exercised yet (see Decisions).
 - Colour cross-check against macOS renders pending (needs the Mac, see M1).
 - `RGBABuffer` is 8-bit sRGB: 16-bit and wide-gamut images lose precision/gamut; Assign Profile not ported (needs a
