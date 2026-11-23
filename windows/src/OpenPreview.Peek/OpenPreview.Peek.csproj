@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spacebar preview tray helper for File Explorer (milestone M8). Empty for now. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(OpenPreviewWindowsTfm)</TargetFramework>
+    <SupportedOSPlatformVersion>$(OpenPreviewMinWindows)</SupportedOSPlatformVersion>
+    <RootNamespace>OpenPreview.Peek</RootNamespace>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Platform-neutral algorithms ported from macos/Sources/PreviewCore. No UI or Windows references. -->
+  <PropertyGroup>
+    <TargetFramework>$(OpenPreviewTfm)</TargetFramework>
+    <RootNamespace>PreviewCore</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PreviewCore.Tests" />
+  </ItemGroup>
+
+</Project>

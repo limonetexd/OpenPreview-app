@@ -1,0 +1,14 @@
+<Project>
+  <!-- Shared settings for every OpenPreview Windows project. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <!-- .NET 10 LTS (the plan said .NET 8, which left support on 2026-11-10). -->
+    <OpenPreviewTfm>net10.0</OpenPreviewTfm>
+    <OpenPreviewWindowsTfm>net10.0-windows10.0.22621.0</OpenPreviewWindowsTfm>
+    <OpenPreviewMinWindows>10.0.19045.0</OpenPreviewMinWindows>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- MuPDF wrapper (milestone M5). Empty for now. -->
+  <PropertyGroup>
+    <TargetFramework>$(OpenPreviewTfm)</TargetFramework>
+    <RootNamespace>OpenPreview.Pdf</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+  </ItemGroup>
+
+</Project>

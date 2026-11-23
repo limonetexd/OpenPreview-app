@@ -1,0 +1,170 @@
+=== menu 255 MainMenu
+View
+  Soft Proof with Profile
+    None
+    ---
+  Hide Sidebar [alt-cmd-1]
+  Thumbnails [alt-cmd-2]
+  Table of Contents [alt-cmd-3]
+  Highlights and Notes [alt-cmd-4]
+  Bookmarks [alt-cmd-5]
+  Contact Sheet [alt-cmd-6]
+  ---
+  Continuous Scroll [cmd-1]
+  Single Page [cmd-2]
+  Two Pages [cmd-3]
+  ---
+  Show Image Background [alt-cmd-b]
+  ---
+  Actual Size [cmd-0]
+  Actual Size on All [alt-cmd-0] tag=1 ALT
+  Zoom to Fit [cmd-9]
+  Zoom All to Fit [alt-cmd-9] tag=1 ALT
+  Zoom In [cmd-+]
+  Zoom All In [alt-cmd-+] tag=1 ALT
+  Zoom Out [cmd--]
+  Zoom All Out [alt-cmd--] tag=1 ALT
+  Zoom to Selection [cmd-*]
+  ---
+  Show Markup Toolbar [cmd-A]
+  Hide Toolbar [alt-cmd-t]
+  Customize Toolbar…
+  ---
+  Slideshow [cmd-F]
+  Enter Full Screen [^cmd-f]
+Preview
+  About Preview
+  ---
+  Preferences… [cmd-,]
+  Show Swipe Debugging Parameters [^alt-cmd-d]
+  Show Annotations Sidebar Options
+  ---
+  Services
+  ---
+  Hide Preview [cmd-h]
+  Hide Others [alt-cmd-h]
+  Show All
+  ---
+  Quit Preview [cmd-q]
+File
+  Import from Camera…
+  New from Clipboard [cmd-n]
+  Open… [cmd-o]
+  Open Recent
+    Clear Menu
+  ---
+  Close Window [cmd-w]
+  Close Selected [cmd-W]
+  Save [cmd-s]
+  Revert to Saved…
+  ---
+  Enter Password…
+  Edit Permissions…
+  ---
+  
+  Import from Scanner…
+  Take Screenshot
+    From Selection…
+    From Window…
+    From Entire Screen
+  ---
+  Export As…
+  Export as PDF…
+  ---
+  Print… [cmd-p]
+Edit
+  Undo [cmd-z]
+  Redo [cmd-Z]
+  ---
+  Cut [cmd-x]
+  Copy [cmd-c]
+  Paste [cmd-v]
+  Delete
+  Select All [cmd-a]
+  Invert Selection [cmd-I]
+  ---
+  Insert
+    Page from Scanner… tag=1100
+    Page from File…
+    Blank Page
+  Move to Trash [cmd-Backspace]
+  ---
+  Find
+    Find… [cmd-f] tag=1
+    Find Next [cmd-g] tag=2
+    Find Previous [cmd-G] tag=3
+    Use Selection for Find [cmd-e] tag=7
+    Jump to Selection [cmd-j]
+  Spelling and Grammar
+    Show Spelling and Grammar [cmd-:]
+    Check Document Now [cmd-;]
+    ---
+    Check Spelling While Typing
+    Check Grammar With Spelling
+    Correct Spelling Automatically
+  Speech
+    Start Speaking
+    Stop Speaking
+Go
+  Up [cmd-PgUp] tag=502
+  Previous Document [alt-PgUp] ALT
+  Down [cmd-PgDn] tag=501
+  Next Document [alt-PgDn] ALT
+  Previous Item [alt-Up]
+  Next Item [alt-Down]
+  Go to Page… [alt-cmd-g]
+  ---
+  Back [cmd-[] tag=505
+  Forward [cmd-]] tag=506
+Tools
+  Show Inspector [cmd-i]
+  Show Magnifier [cmd-`] tag=1000
+  ---
+  Adjust Color… [alt-cmd-c] tag=900
+  Adjust Size… tag=901
+  ---
+  Automatic Selection tag=800
+  Text Selection tag=801
+  Rectangular Selection tag=815
+  Redact tag=816
+  ---
+  Annotate
+    Signature tag=400
+      Item
+    Arrow [^cmd-a] tag=-1
+    Line [^cmd-i] tag=-1
+    Loupe [^cmd-l] tag=-1
+    Mask tag=-1
+    Oval [^cmd-o] tag=-1
+    Polygon tag=-1
+    Rectangle [^cmd-r] tag=-1
+    Speech Bubble tag=-1
+    Star tag=-1
+    Text [^cmd-t] tag=-1
+    Highlight Text [^cmd-h] tag=764050
+    Underline Text [^cmd-u] tag=764057
+    Strike Through Text [^cmd-s] tag=764056
+    ---
+    ---
+    ---
+    ---
+    Note [^cmd-n] tag=350
+  ---
+  Add Bookmark [cmd-d]
+  ---
+  Rotate Left [cmd-l] tag=903
+  Rotate Right [cmd-r] tag=904
+  Flip Horizontal tag=906
+  Flip Vertical tag=907
+  Crop [cmd-k] tag=902
+  Remove Background [cmd-K] tag=908
+  ---
+  Assign Profile…
+  Show Location Info
+Window
+  Minimize [cmd-m]
+  Zoom
+  ---
+  Bring All to Front
+Help
+  Preview Help [cmd-?]

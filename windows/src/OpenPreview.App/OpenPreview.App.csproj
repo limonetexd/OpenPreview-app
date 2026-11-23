@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WinUI 3 viewer/editor. Development builds run unpackaged with the Windows App SDK copied next to the exe
+    (no runtime install, no Developer Mode). MSIX packaging is switched on in M9/M10.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(OpenPreviewWindowsTfm)</TargetFramework>
+    <TargetPlatformMinVersion>$(OpenPreviewMinWindows)</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>$(OpenPreviewMinWindows)</SupportedOSPlatformVersion>
+    <RootNamespace>OpenPreview</RootNamespace>
+    <AssemblyName>OpenPreview</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+    <ProjectReference Include="..\OpenPreview.Pdf\OpenPreview.Pdf.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+  </ItemGroup>
+
+</Project>

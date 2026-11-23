@@ -1,0 +1,20 @@
+# macOS build outputs (reference app bundles, rebuildable on the Mac)
+macos/build*/
+macos/.build*/
+
+# Apple's Preview binary: behaviour spec input only, never commit or distribute
+reference/re/Preview-x86_64
+
+# .NET / Visual Studio
+windows/**/bin/
+windows/**/obj/
+windows/**/AppPackages/
+windows/**/BundleArtifacts/
+windows/**/TestResults/
+.vs/
+*.user
+*.suo
+
+# OS noise
+.DS_Store
+Thumbs.db

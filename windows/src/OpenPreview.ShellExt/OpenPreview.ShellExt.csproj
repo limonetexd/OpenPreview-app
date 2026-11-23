@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Explorer preview handler + thumbnail provider COM servers (milestone M9). Empty for now. -->
+  <PropertyGroup>
+    <TargetFramework>$(OpenPreviewWindowsTfm)</TargetFramework>
+    <SupportedOSPlatformVersion>$(OpenPreviewMinWindows)</SupportedOSPlatformVersion>
+    <RootNamespace>OpenPreview.ShellExt</RootNamespace>
+  </PropertyGroup>
+
+</Project>
