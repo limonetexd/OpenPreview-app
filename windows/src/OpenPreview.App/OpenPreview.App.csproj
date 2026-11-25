@@ -18,16 +18,22 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- LibraryImport (user32 beep, double-click metrics, clipboard). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+    <ProjectReference Include="..\OpenPreview.Editing\OpenPreview.Editing.csproj" />
+    <ProjectReference Include="..\OpenPreview.Imaging\OpenPreview.Imaging.csproj" />
     <ProjectReference Include="..\OpenPreview.Pdf\OpenPreview.Pdf.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- Direct2D canvas for the image window (plan M3: "Win2D CanvasControl is fine"). -->
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
   </ItemGroup>
 
 </Project>

@@ -6,7 +6,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M0 — Environment and skeleton
 - [x] M1 — PreviewCore port (algorithms + tests) — colour cross-check against macOS renders pending (needs the Mac)
 - [x] M2 — Image codecs (WIC)
-- [ ] M3 — Image window
+- [x] M3 — Image window — checks for the user pending (clipboard with other apps, Share, signature pad, display scaling, touchpad)
 - [ ] M4 — Panels
 - [ ] M5 — PDF engine (MuPDF)
 - [ ] M6 — PDF window
@@ -17,8 +17,9 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-M3: image window (`macos/Sources/OpenPreview/ImageContent.swift`, `reference/compare/image-canvas.md`). Set
-`ImageCodec.Default = WicImageCodec.Shared` at start-up; HEIC rotate/flip must fall back to re-encoding (see Known problems).
+1. The user runs the M3 checks listed under "Checks for the user" in the M3 log and decides on Remove Background
+   (ONNX model or leave it hidden).
+2. M4: panels (Adjust Color, Adjust Size, Inspector, Assign Profile, Export, Settings incl. background colour, Signatures).
 
 ## Decisions
 | Date | Decision | Why |
@@ -37,12 +38,22 @@ M3: image window (`macos/Sources/OpenPreview/ImageContent.swift`, `reference/com
 | 2026-11-23 | New projects `OpenPreview.Imaging` (WIC codec, `WicImageCodec : IImageCodec`) and `OpenPreview.Imaging.Tests` | PreviewCore stays platform-neutral. CsWin32 with `allowMarshaling: false` (raw COM pointers). |
 | 2026-11-23 | Metadata is parsed and written by pure C# in `PreviewCore/Metadata` (EXIF/TIFF, JPEG segments, PNG chunks, IPTC, ICC, XMP, HEIF boxes); WIC does pixels and colour | WIC cannot read PNG eXIf and has no in-place edit for HEIF; byte-level edits keep GPS removal and orientation changes lossless and same-size. |
 | 2026-11-23 | Written EXIF is Motorola byte order (as ImageIO writes it); output files are untagged sRGB | Pixels are sRGB RGBA8. ImageIO probably embeds an sRGB profile (not verified). |
+| 2026-11-25 | New projects `OpenPreview.Editing` (net10.0, no UI: `ImageDocument`, `UndoManager`, `ImageEditor`, `Viewport`, `ToolState`, `Prefs`, `SignatureStore`) and `OpenPreview.Editing.Tests` | Ports `ImageDocument.swift` and the logic of the image canvas view so editing behaviour is unit-tested without UI. The app only draws and forwards input (`ICanvasHost`). |
+| 2026-11-25 | Canvas drawn with Win2D (`Microsoft.Graphics.Win2D` 1.4.0, nuget.org) `CanvasControl`; works unpackaged | Plan allows it. Images larger than the GPU's maximum bitmap are split into tiles composed 1:1 in a command list and scaled once (no seams). Text on screen and in saved files comes from `Win2DTextRasterizer`. |
+| 2026-11-25 | Own viewport with scroll bars instead of `ScrollViewer` | Zoom table, sticky fit, zoom about the cursor and image/view mapping are ported 1:1 from the macOS view. |
+| 2026-11-25 | Settings in `%LOCALAPPDATA%\OpenPreview\settings.json` (atomic write, corrupt file gives defaults), behind `ISettingsStore`; signatures stored there | The unpackaged app has no ApplicationData. Key names follow the macOS port. |
+| 2026-11-25 | Window: WinUI `TitleBar` (name as title, "W × H" as subtitle, toolbar in the title bar), menu bar below it | Windows has no global menu bar; the title-bar toolbar mirrors Preview's unified toolbar. |
+| 2026-11-25 | `IImageCodec.FileOrientation` (default member) added to PreviewCore | `ImageDocument` needs the stored EXIF orientation to rotate JPEGs losslessly, as on macOS. |
+| 2026-11-25 | Interim until M7: unsaved-changes prompt on close (Save / Don't Save / Cancel), Save As dialog, PageUp/PageDown/Home/End switch frames | Preview autosaves (versions) and has a Go menu; both come with M7. |
+| 2026-11-25 | Remove Background hidden | Windows has no Vision foreground-mask API; the plan allows an ONNX model only with the user's OK (not given yet). |
+| 2026-11-25 | Snapshot harness: `OpenPreview.exe --snapshot <dir> <file>... [--do <action>]... [--size w,h]` | Drives the real window and editor (commands, drags, clicks, keys, typing, wheel, tools, save), captures window and canvas PNGs and a state log `snapshot.txt`. In-memory settings. Test aid only. |
 
 ## Toolchain (checked 2026-11-23)
 | Item | State |
 |---|---|
 | .NET SDK | 10.0.404 (installed with `winget install Microsoft.DotNet.SDK.10`). Runtimes 8.0.x and 10.0.15 present |
 | Windows App SDK | NuGet `Microsoft.WindowsAppSDK` 2.7.0, `Microsoft.Windows.SDK.BuildTools` 10.0.28000.2957 |
+| Win2D | NuGet `Microsoft.Graphics.Win2D` 1.4.0 (M3) |
 | Visual Studio / Windows SDK | Not installed, not needed so far (projections and build tools come from NuGet) |
 | Developer Mode | Off. Needed later only to register the MSIX in M9/M10 — the user must switch it on |
 | Git | 2.56 |
@@ -56,6 +67,8 @@ dotnet test OpenPreview.sln
 .\src\OpenPreview.App\bin\x64\Debug\net10.0-windows10.0.22621.0\OpenPreview.exe
 ```
 ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM64`.
+Snapshot run (test aid): `OpenPreview.exe --snapshot <out-dir> <file> --do drag:10,10,200,150 --do cropToSelection`;
+actions are listed in `SnapshotRun.cs`. Writes `<n>-<file>-window.png`, `<n>-<file>-canvas.png` and `snapshot.txt`.
 
 ## Layout
 | Path | What |
@@ -63,12 +76,14 @@ ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM6
 | `windows/OpenPreview.sln` | Solution |
 | `windows/src/PreviewCore` | Ported algorithms (net10.0, no UI) |
 | `windows/src/OpenPreview.Pdf` | MuPDF wrapper (M5), empty |
-| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe` |
+| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
+| `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8), empty WinExe |
 | `windows/src/OpenPreview.ShellExt` | Preview handler + thumbnail provider (M9), empty |
 | `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits |
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
 | `windows/tests/OpenPreview.Imaging.Tests` | Codec tests (WIC, needs Windows) |
+| `windows/tests/OpenPreview.Editing.Tests` | Editor tests (document tests use the WIC codec, so Windows TFM) |
 | `windows/tests/Fixtures` | Copy of `macos/Tests/Fixtures` (same SHA-256), read-only attribute set. Tests copy before writing |
 
 ## Milestone log
@@ -154,6 +169,47 @@ composited (disposal 2 clears to transparent), GIF delay clamp (≤ 10 ms → 10
 error diffusion, alpha < 50 % transparent, disposal 2 for animations), EXIF orientation applied for WebP, IPTC without
 charset read as UTF-8 else Latin-1, ProfileName "sRGB IEC61966-2.1" for EXIF colour space 1 without a profile.
 
+### M3 — Image window (done 2026-11-25, checks for the user pending)
+Verified on the PC:
+- `dotnet test OpenPreview.sln -p:Platform=x64` → PreviewCore.Tests 83, OpenPreview.Imaging.Tests 47,
+  OpenPreview.Editing.Tests 108 passed; 0 failed, 0 skipped. `dotnet build OpenPreview.sln -p:Platform=x64` → 0 warnings,
+  0 errors. App for ARM64: built, 0 warnings (not run, no device).
+- Unit tests: every Swift test is already ported (M1/M2) except the two PDF tests (M5); none covers the window. The 108
+  tests are new, written before the code from `ImageContent.swift`/`ImageDocument.swift`: selection gestures (rect,
+  ellipse, Shift, pixel alignment, clamping, handles, move, nudge 1/10 px), Instant Alpha, lasso/Smart Lasso, markup
+  create/select/move/resize/restyle/inline text/sketch/signature/paste, crop/delete/invert/rotate/flip, undo/redo and
+  undo names, viewport (fit never enlarges, zoom table, sticky fit, zoom about a point, scroll limits), save/save
+  as/export, lossless JPEG rotation, change count, settings and signature persistence.
+- Snapshot harness (real window, Win2D drawing, captured with PrintWindow) on the fixtures and generated images: fit and
+  centring, checkerboard, all shapes and text, selection move/ants/handles/"W × H" label, Instant Alpha overlay, lasso
+  mask, loupe, multi-page TIFF subtitle "i of n · W × H", rotate/crop/undo/redo/zoom, signature/sketch/paste, saved PNG
+  with flattened markup, JPEG rotation saved losslessly (size unchanged), 9000 × 6000 image (tiles, no seam, zoom to
+  selection).
+- Live input on the running app (mouse and keyboard): drag selection, Delete, Edit menu states and titles ("Undo
+  Delete"), undo/redo from the menu and Ctrl+Z/Ctrl+Y, Markup toolbar toggle (canvas refits), Shapes menu → Arrow drag,
+  Text tool inline editing + Escape, Zoom In button, wheel scroll, Ctrl+wheel zoom about the cursor, Ctrl+S save,
+  Ctrl+R then Ctrl+W → save prompt → Save (JPEG rotated losslessly, reopened as 1200 × 800).
+- Bugs found that way and fixed: title kept "— Edited" one step late after undo/redo; Ctrl+W closed an edited window
+  without asking; seam between GPU tiles on very large images.
+
+Checks for the user (not run by me):
+- Copy/Cut from OpenPreview and paste into another app (PNG and DIB); Paste from another app or a copied file. Not run
+  because it would replace the clipboard contents.
+- Share button opens the Windows share sheet with the file (an edited image is shared as a temporary copy).
+- Tools ▸ Annotate ▸ Signature ▸ Create Signature…: draw with mouse/pen, Done, place it (the scripted run only added a
+  stored signature).
+- Display scaling 150 %/200 %: 1 image pixel = 1 DIP at 100 %, drawing crisp, handles and cursors in place.
+- Precision touchpad pinch (expected to arrive as Ctrl+wheel; not verified). Touch-screen pinch is not implemented.
+
+Inferred (marked in the code): Zoom to Selection centres the selection; macOS font → Windows font substitutes; move
+cursor instead of open/closed hand; markup clipped to the image on screen; CF_DIB flattened on white; canvas background
+#202020 dark / #F3F3F3 light; text lines that don't fit are not drawn (like CTFrame); Ctrl+wheel 1.2× per notch and
+wheel scroll 0.5 DIP per delta unit; best write type PNG when the image has alpha, else JPEG; double-click time and
+distance from the Windows settings.
+
+Inherited from the macOS port (kept for parity): selecting a pasted image syncs line width 0 into the tool settings, so
+the next shapes are drawn without an outline until the width is changed.
+
 ## Known problems / open items
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
   re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
@@ -166,9 +222,16 @@ charset read as UTF-8 else Latin-1, ProfileName "sRGB IEC61966-2.1" for EXIF col
 - Colour cross-check against macOS renders pending (needs the Mac, see M1).
 - `RGBABuffer` is 8-bit sRGB: 16-bit and wide-gamut images lose precision/gamut; Assign Profile not ported (needs a
   colour-managed buffer). Decide in M2 (WIC can decode to 16-bit and convert profiles) / M4.
-- Remove Background not ported (Vision has no Windows equivalent): decide in M3 (ONNX only if the user agrees).
-- Software canvas draws no text (markup text/speech bubbles render without text when flattened in PreviewCore);
-  the M3 Direct2D context must provide it.
+- Remove Background hidden (M3): needs an ONNX model, only with the user's OK. Windows App SDK's `ImageObjectExtractor`
+  (Copilot+ PCs only) might be another route; not checked.
+- PreviewCore's software canvas draws no text by itself; the app passes `Win2DTextRasterizer` (M3), so saved files
+  include text. Tests that flatten text need a rasterizer.
 - Loupe and other clipped image draws in the software canvas sample the whole canvas (correct but slow on large images);
-  optimise with clip bounds if it shows in M3.
+  optimise with clip bounds if it becomes noticeable (not measured in M3).
 - Colour filters use per-pixel delegates; fine for proxies, may need vectorising for full-resolution export (M4).
+- Disabled until M4: Inspector, Adjust Color, Adjust Size, Export, Assign Profile. Until M7: sidebar and page items of
+  the View menu, autosave/versions, Go menu.
+- Each frame change recomputes the full-resolution adjusted image (no proxy yet); the live colour proxy comes with M4.
+- Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).
+- `Microsoft.WindowsAppSDK` 2.7 brings `Microsoft.WindowsAppSDK.ML` and a 23.6 MB `onnxruntime.dll` into the output;
+  trim with component packages in M10.

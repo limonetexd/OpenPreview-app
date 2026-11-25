@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Image window model without UI (milestone M3): document with named undo/redo and lossless saving, tools, viewport
+    (zoom/scroll) math, and the canvas interaction state machine of macos/Sources/OpenPreview/ImageContent.swift.
+    The WinUI app drives it; the tests drive it directly.
+  -->
+  <PropertyGroup>
+    <TargetFramework>$(OpenPreviewTfm)</TargetFramework>
+    <RootNamespace>OpenPreview.Editing</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenPreview.Editing.Tests" />
+  </ItemGroup>
+
+</Project>

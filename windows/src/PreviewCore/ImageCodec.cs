@@ -72,6 +72,12 @@ public interface IImageCodec
     IReadOnlyList<ExportFormat> ExportFormats { get; }
 
     bool CanWrite(string typeIdentifier);
+
+    /// <summary>
+    /// EXIF orientation stored for the first frame (1 when the decoder applies it itself). ImageDocument.swift reads it
+    /// from CGImageSource; decoded properties always report 1 because the pixels are upright.
+    /// </summary>
+    int FileOrientation(byte[] data) => 1;
 }
 
 /// <summary>Codec-independent helpers from ImageCodec.swift.</summary>
