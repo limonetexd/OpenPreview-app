@@ -48,5 +48,6 @@ internal static class Icons
     public static UIElement Text() => new TextBlock { Text = "A", FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(1, -2, 1, 0) };
     public static UIElement Signature() => Box(Stroke("M2,10.5 C4,4 5.5,13 7,8.5 C7.8,6.5 9,11.5 10.5,8.5 L14,8.5"), Stroke("M2,14 H14", 1));
     public static UIElement AdjustColor() => Box(Stroke("M2,4 H14 M2,8 H14 M2,12 H14", 1.1), Stroke("M5,2.5 V5.5 M10,6.5 V9.5 M7,10.5 V13.5", 1.8));
+    public static UIElement Eyedropper() => Box(Stroke("M10.5,2.5 L13.5,5.5 M9,4 L12,7 M10.5,5.5 L4,12 L2.5,13.5 L3.5,11 L10,4.5", 1.2));
     public static UIElement AdjustSize() => Box(Stroke("M3,13 L13,3 M8.5,3 H13 V7.5 M3,8.5 V13 H7.5"));
 }

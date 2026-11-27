@@ -97,6 +97,9 @@ public sealed class Prefs(ISettingsStore store)
     /// <summary>"Size on screen equals size on printout" (default off: one image pixel per point).</summary>
     public bool RespectDpiForScale { get => GetBool(RespectDpiForScaleKey, false); set => SetBool(RespectDpiForScaleKey, value); }
 
+    /// <summary>Settings › Images "Open each file in its own window" (default off: groups open in one window, M7).</summary>
+    public bool OpenEachFileInOwnWindow { get => GetBool(OpensNewWindowPerDocument, false); set => SetBool(OpensNewWindowPerDocument, value); }
+
     /// <summary>Settings › Window background; null = the system window background.</summary>
     public RGBAColor? BackgroundColor
     {

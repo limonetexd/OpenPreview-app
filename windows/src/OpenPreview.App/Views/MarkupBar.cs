@@ -45,6 +45,8 @@ internal sealed partial class MarkupBar : UserControl
     private bool _refreshing;
 
     public event EventHandler? CreateSignatureRequested;
+    /// <summary>A window command by id (Adjust Color, Adjust Size).</summary>
+    public event Action<string>? CommandRequested;
     public event EventHandler? ManageSignaturesRequested;
 
     public MarkupBar(ToolState tools, SignatureStore signatures)
@@ -96,11 +98,12 @@ internal sealed partial class MarkupBar : UserControl
         stack.Children.Add(_sign);
         stack.Children.Add(Separator());
 
-        // Adjust Color and Adjust Size are milestone M4.
-        var adjustColor = new Button { Content = Icons.AdjustColor(), IsEnabled = false };
-        var adjustSize = new Button { Content = Icons.AdjustSize(), IsEnabled = false };
+        var adjustColor = new Button { Content = Icons.AdjustColor() };
+        var adjustSize = new Button { Content = Icons.AdjustSize() };
         Configure(adjustColor, "Adjust Color", null);
         Configure(adjustSize, "Adjust Size", null);
+        adjustColor.Click += (_, _) => CommandRequested?.Invoke("showAdjustColor");
+        adjustSize.Click += (_, _) => CommandRequested?.Invoke("showAdjustSize");
         stack.Children.Add(adjustColor);
         stack.Children.Add(adjustSize);
         stack.Children.Add(Separator());

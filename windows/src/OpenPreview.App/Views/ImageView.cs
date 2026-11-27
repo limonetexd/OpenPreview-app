@@ -121,6 +121,7 @@ public sealed partial class ImageView : UserControl, ICanvasHost
         ActualThemeChanged += (_, _) => _canvas.Invalidate();
         Unloaded += (_, _) =>
         {
+            _adjustCancel?.Cancel();
             _antsTimer.Stop();
             _bitmaps.Dispose();
             _canvas.RemoveFromVisualTree();
@@ -153,15 +154,92 @@ public sealed partial class ImageView : UserControl, ICanvasHost
         _canvas.Invalidate();
     }
 
+    /// <summary>
+    /// The adjusted image to draw. Small images are adjusted at once. For large ones an adjusted copy at screen
+    /// resolution is shown while the full-resolution image is computed in the background, so Adjust Color sliders stay
+    /// live (Core Image renders on the GPU on macOS; the threshold is inferred).
+    /// </summary>
     private RGBABuffer DisplayImage(ImageFrame f)
     {
-        if (!ReferenceEquals(f, _displayFor) || _display is null)
+        if (ReferenceEquals(f, _displayFor) && _display is not null) return _display;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _displayFor = f;
+        var adjustments = f.Adjustments;
+        if (adjustments.IsNeutral) _display = f.Base;
+        else if (_fullAdjusted is { } full && ReferenceEquals(full.Base, f.Base) && full.Adjustments == adjustments) _display = full.Image;
+        else if (_forceFullResolution || (long)f.Base.Width * f.Base.Height <= SynchronousAdjustPixels)
         {
-            _display = f.Adjusted();
-            _displayFor = f;
-            _displayHasAlpha = f.Properties.TryGetValue(ImageProperties.HasAlpha, out var a) && a is true || _display.HasTransparency();
+            _display = adjustments.Apply(f.Base);
+            _fullAdjusted = (f.Base, adjustments, _display);
         }
+        else
+        {
+            _display = adjustments.Apply(ProxyBase(f.Base));
+            AdjustInBackground(f.Base, adjustments);
+        }
+        if (!ReferenceEquals(_alphaFor, f.Base))
+        {
+            _alphaFor = f.Base;
+            _displayHasAlpha = f.Properties.TryGetValue(ImageProperties.HasAlpha, out var a) && a is true || f.Base.HasTransparency();
+        }
+        LastDisplayMilliseconds = clock.ElapsedMilliseconds;
         return _display;
+    }
+
+    private const long SynchronousAdjustPixels = 2_000_000;
+    private (RGBABuffer Base, ColorAdjustments Adjustments, RGBABuffer Image)? _fullAdjusted;
+    private (RGBABuffer Base, int Side, RGBABuffer Proxy)? _proxy;
+    private RGBABuffer? _alphaFor;
+    private CancellationTokenSource? _adjustCancel;
+    private bool _forceFullResolution;
+
+    /// <summary>
+    /// The base image reduced to about the size it has on screen: the long side in device pixels rounded up to a power
+    /// of two, 512...2048 (so zooming a little does not rebuild it).
+    /// </summary>
+    private RGBABuffer ProxyBase(RGBABuffer image)
+    {
+        var r = Viewport.ImageRectInView;
+        double onScreen = Math.Max(r.Width, r.Height) * (XamlRoot?.RasterizationScale ?? 1);
+        int side = (int)Math.Clamp(Math.Pow(2, Math.Ceiling(Math.Log2(Math.Max(onScreen, 1)))), 512, 2048);
+        if (_proxy is { } p && ReferenceEquals(p.Base, image) && p.Side == side) return p.Proxy;
+        double scale = Math.Min(1, (double)side / Math.Max(image.Width, image.Height));
+        int w = Math.Max(1, (int)Math.Round(image.Width * scale)), h = Math.Max(1, (int)Math.Round(image.Height * scale));
+        var proxy = PreviewCore.Drawing.Resampler.AreaAverage(image, w, h);
+        _proxy = (image, side, proxy);
+        return proxy;
+    }
+
+    /// <summary>How long the last display image took to compute (snapshot log).</summary>
+    internal long LastDisplayMilliseconds { get; private set; }
+
+    private void AdjustInBackground(RGBABuffer image, ColorAdjustments adjustments)
+    {
+        _adjustCancel?.Cancel();
+        var cancel = _adjustCancel = new CancellationTokenSource();
+        var queue = DispatcherQueue;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(150, cancel.Token);   // a slider still moving cancels this run
+                var result = adjustments.Apply(image);
+                if (cancel.IsCancellationRequested) return;
+                queue.TryEnqueue(() =>
+                {
+                    if (cancel.IsCancellationRequested) return;
+                    _fullAdjusted = (image, adjustments, result);
+                    if (_displayFor is { } current && ReferenceEquals(current.Base, image) && current.Adjustments == adjustments)
+                    {
+                        _display = result;
+                        _canvas.Invalidate();
+                    }
+                });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
     }
 
     private WinColor BackgroundColor =>
@@ -387,7 +465,17 @@ public sealed partial class ImageView : UserControl, ICanvasHost
         var device = CanvasDevice.GetSharedDevice();
         int w = Math.Max(1, (int)Viewport.ViewSize.Width), h = Math.Max(1, (int)Viewport.ViewSize.Height);
         using var target = new CanvasRenderTarget(device, w, h, 96);
-        using (var ds = target.CreateDrawingSession()) DrawContent(ds, target);
+        // Snapshots always show the full-resolution adjusted image.
+        _forceFullResolution = true;
+        _displayFor = null;
+        try
+        {
+            using (var ds = target.CreateDrawingSession()) DrawContent(ds, target);
+        }
+        finally
+        {
+            _forceFullResolution = false;
+        }
         return Win2DExtensions.FromPremultipliedBgra(target.GetPixelBytes(), w, h);
     }
 

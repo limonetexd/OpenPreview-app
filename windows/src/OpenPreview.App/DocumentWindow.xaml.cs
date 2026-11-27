@@ -39,7 +39,7 @@ public sealed partial class DocumentWindow : Window
     public static readonly List<DocumentWindow> All = [];
 
     private const VirtualKeyModifiers Ctrl = VirtualKeyModifiers.Control, Shift = VirtualKeyModifiers.Shift, Alt = VirtualKeyModifiers.Menu;
-    private const VirtualKey OemPlus = (VirtualKey)187, OemMinus = (VirtualKey)189, OemTilde = (VirtualKey)192;
+    private const VirtualKey OemPlus = (VirtualKey)187, OemMinus = (VirtualKey)189, OemTilde = (VirtualKey)192, OemComma = (VirtualKey)188;
 
     private readonly Prefs _prefs;
     private readonly SignatureStore _signatures;
@@ -68,6 +68,7 @@ public sealed partial class DocumentWindow : Window
         _markupBar = new MarkupBar(Tools, signatures);
         _markupBar.CreateSignatureRequested += async (_, _) => await CreateSignature();
         _markupBar.ManageSignaturesRequested += async (_, _) => await Dialogs.ManageSignatures(Content.XamlRoot, _signatures);
+        _markupBar.CommandRequested += id => Perform(id);
         MarkupBarHost.Child = _markupBar;
 
         BuildCommands();
@@ -75,16 +76,30 @@ public sealed partial class DocumentWindow : Window
         BuildMenu();
         Tools.Changed += OnToolChange;
         AppWindow.Closing += OnClosing;
-        Activated += (_, _) => RefreshCommands();
+        Activated += (_, e) =>
+        {
+            RefreshCommands();
+            FloatingPanels.ActivationChanged();
+            // windowControllerChanged: the shared panels follow the active image window.
+            if (e.WindowActivationState != WindowActivationState.Deactivated) RetargetPanels(this);
+        };
         var clipboard = new ClipboardWatcher(Hwnd, RefreshCommands);
         Closed += (_, _) =>
         {
             clipboard.Dispose();
             All.Remove(this);
+            RetargetPanels(All.LastOrDefault());
+            if (All.Count == 0) FloatingPanels.CloseAll();
         };
         All.Add(this);
         if (document is not null) ShowDocument(document);
         else ShowEmpty();
+    }
+
+    private static void RetargetPanels(DocumentWindow? window)
+    {
+        AdjustColorPanel.IfCreated?.Retarget(window);
+        InspectorPanel.IfCreated?.Retarget(window);
     }
 
     public ToolState Tools { get; } = new();
@@ -144,6 +159,7 @@ public sealed partial class DocumentWindow : Window
         view.Loaded += (_, _) => view.Focus(FocusState.Programmatic);
         UpdateTitle();
         RefreshCommands();
+        RetargetPanels(this);
     }
 
     /// <summary>Title: file name (plus "Edited"); subtitle: "W × H" or "i of n · W × H" (ImageContentController.subtitle).</summary>
@@ -242,15 +258,24 @@ public sealed partial class DocumentWindow : Window
             DynamicText = () => MarkupBarVisible ? "Hide Markup Toolbar" : "Show Markup Toolbar", Keys = [(VirtualKey.A, Ctrl | Shift)],
         });
 
-        // Panels are milestone M4.
-        Add(new() { Id = "showInspector", Text = "Show Inspector", Execute = () => { }, CanExecute = () => false, Keys = [(VirtualKey.I, Ctrl)] });
+        Add(new()
+        {
+            Id = "showInspector", Text = "Show Inspector", Execute = () => InspectorPanel.Shared.Toggle(this),
+            DynamicText = () => InspectorPanel.IfCreated?.IsShown == true ? "Hide Inspector" : "Show Inspector", Keys = [(VirtualKey.I, Ctrl)],
+        });
         Add(new()
         {
             Id = "toggleMagnifier", Text = "Show Magnifier", Execute = () => Editor?.ToggleMagnifier(), CanExecute = () => HasDoc,
             DynamicText = () => Editor?.MagnifierOn == true ? "Hide Magnifier" : "Show Magnifier", Keys = [(OemTilde, Ctrl)], KeyText = "Ctrl+`",
         });
-        Add(new() { Id = "showAdjustColor", Text = "Adjust Color…", Execute = () => { }, CanExecute = () => false, Keys = [(VirtualKey.C, Ctrl | Alt)] });
-        Add(new() { Id = "showAdjustSize", Text = "Adjust Size…", Execute = () => { }, CanExecute = () => false });
+        Add(new() { Id = "showAdjustColor", Text = "Adjust Color…", Execute = () => AdjustColorPanel.Shared.Show(this), CanExecute = () => HasDoc, Keys = [(VirtualKey.C, Ctrl | Alt)] });
+        Add(new() { Id = "showAdjustSize", Text = "Adjust Size…", Execute = () => _ = AdjustSizeAsync(), CanExecute = () => HasDoc });
+        Add(new() { Id = "assignProfile", Text = "Assign Profile…", Execute = () => _ = AssignProfileAsync(), CanExecute = () => HasDoc });
+        Add(new() { Id = "showLocationInfo", Text = "Show Location Info", Execute = () => _ = ShowLocationAsync(), CanExecute = () => HasDoc });
+        Add(new() { Id = "exportDocument", Text = "Export As…", Execute = () => _ = ExportAsync(), CanExecute = () => HasDoc });
+        // Writing PDF needs the PDF engine (M5).
+        Add(new() { Id = "exportAsPDF", Text = "Export as PDF…", Execute = () => { }, CanExecute = () => false });
+        Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
 
         AddTool("selectRectangularSelectionTool", "Rectangular Selection", Tool.RectangularSelection, ensureBar: false);
         AddTool("selectEllipticalSelectionTool", "Elliptical Selection", Tool.EllipticalSelection, ensureBar: false);
@@ -388,7 +413,8 @@ public sealed partial class DocumentWindow : Window
 
     private void BuildMenu()
     {
-        MainMenuBar.Items.Add(Menu("File", Item("openDocument"), Sep(), Item("performClose"), Item("saveDocument"), Item("saveDocumentAs")));
+        MainMenuBar.Items.Add(Menu("File", Item("openDocument"), Sep(), Item("performClose"), Item("saveDocument"), Item("saveDocumentAs"), Sep(),
+            Item("exportDocument"), Item("exportAsPDF"), Sep(), Item("showPreferences")));
         MainMenuBar.Items.Add(Menu("Edit", Item("undo"), Item("redo"), Sep(), Item("cut"), Item("copy"), Item("paste"), Item("delete"),
             Item("selectAll"), Item("invertSelection")));
         MainMenuBar.Items.Add(Menu("View", Item("toggleImageBackground"), Sep(), Item("zoomToActualSize"), Item("zoomToFit"), Item("zoomIn"),
@@ -405,7 +431,8 @@ public sealed partial class DocumentWindow : Window
         MainMenuBar.Items.Add(Menu("Tools", Item("showInspector"), Item("toggleMagnifier"), Sep(), Item("showAdjustColor"), Item("showAdjustSize"), Sep(),
             Item("selectRectangularSelectionTool"), Item("selectEllipticalSelectionTool"), Item("selectLassoTool"), Item("selectSmartLassoTool"),
             Item("selectInstantAlphaTool"), Sep(), annotate, Sep(),
-            Item("rotateLeft"), Item("rotateRight"), Item("flipHorizontal"), Item("flipVertical"), Item("cropToSelection")));
+            Item("rotateLeft"), Item("rotateRight"), Item("flipHorizontal"), Item("flipVertical"), Item("cropToSelection"), Sep(),
+            Item("assignProfile"), Item("showLocationInfo")));
         RefreshCommands();
     }
 
@@ -519,6 +546,62 @@ public sealed partial class DocumentWindow : Window
     private void Share()
     {
         if (Document is { } doc) ShareService.Share(Hwnd, doc);
+    }
+
+    // MARK: Panels and sheets (M4)
+
+    private async Task AdjustSizeAsync()
+    {
+        if (Document is not { } doc) return;
+        Editor?.EndTextEditing();
+        long? size = doc.FilePath is { } p && File.Exists(p) ? new FileInfo(p).Length : null;
+        await PanelDialogs.AdjustSize(Content.XamlRoot, doc, size);
+    }
+
+    private async Task AssignProfileAsync()
+    {
+        if (Document is not { } doc) return;
+        if (await PanelDialogs.AssignProfile(Content.XamlRoot) is { } profile && !doc.Edit("Assign Profile", f => f.Assign(profile)))
+            View?.Beep();
+    }
+
+    /// <summary>
+    /// Show Location Info: Preview opens Maps at the photo's coordinates; Windows has no Maps app any more, so the
+    /// location opens on OpenStreetMap in the browser (inferred substitute).
+    /// </summary>
+    private async Task ShowLocationAsync()
+    {
+        if (Document?.CurrentFrame is not { } f) return;
+        if (InspectorModel.Location(f) is not { } loc)
+        {
+            await PanelDialogs.NoLocation(Content.XamlRoot);
+            return;
+        }
+        string lat = loc.Latitude.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        string lon = loc.Longitude.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+        await Launcher.LaunchUriAsync(new Uri($"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=15/{lat}/{lon}"));
+    }
+
+    /// <summary>File › Export As…: format and quality, then the save dialog; the document itself is unchanged.</summary>
+    private async Task ExportAsync()
+    {
+        if (Document is not { } doc) return;
+        Editor?.EndTextEditing();
+        if (await PanelDialogs.ExportOptions(Content.XamlRoot, doc) is not { } options) return;
+        var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(doc.DisplayName) };
+        var name = doc.Codec.ExportFormats.FirstOrDefault(f => f.Identifier == options.Type)?.Name ?? options.Type;
+        picker.FileTypeChoices.Add(name, s_extensions.TryGetValue(options.Type, out var ext) ? ext.ToList() : [".png"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+        var file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+        try
+        {
+            doc.Export(file.Path, options.Type, options.Quality);
+        }
+        catch (Exception e) when (e is PreviewException or IOException or UnauthorizedAccessException)
+        {
+            await Dialogs.ShowError(Content.XamlRoot, $"The document “{doc.DisplayName}” couldn’t be exported.", e.Message);
+        }
     }
 
     private async Task CreateSignature()

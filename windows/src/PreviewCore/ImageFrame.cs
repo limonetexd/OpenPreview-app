@@ -86,6 +86,18 @@ public sealed class ImageFrame
         return true;
     }
 
+    /// <summary>
+    /// Assign Profile: the pixel values are reinterpreted in <paramref name="profile"/> (converted into the sRGB buffer,
+    /// see <see cref="ColorProfiles"/>). False when the profile does not apply (a grey space on a colour image).
+    /// </summary>
+    public bool Assign(ColorProfile profile)
+    {
+        if (ColorProfiles.Reinterpret(Base, profile) is not { } img) return false;
+        Base = img;
+        Properties[ImageProperties.ProfileName] = profile.Name;
+        return true;
+    }
+
     public bool Clear(ImageSelection selection, bool inverted)
     {
         if (ImageOps.Clear(Base, selection, inverted) is not { } img) return false;

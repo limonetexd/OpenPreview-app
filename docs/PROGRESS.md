@@ -7,7 +7,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M1 — PreviewCore port (algorithms + tests) — colour cross-check against macOS renders pending (needs the Mac)
 - [x] M2 — Image codecs (WIC)
 - [x] M3 — Image window — checks for the user pending (signature pad, display scaling, touchpad)
-- [ ] M4 — Panels
+- [x] M4 — Panels — live mouse/keyboard click-through pending (the PC was locked; see the M4 log)
 - [ ] M5 — PDF engine (MuPDF)
 - [ ] M6 — PDF window
 - [ ] M7 — Sidebar, documents, grouping, menus
@@ -17,9 +17,9 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-1. The user runs the remaining M3 checks listed under "Checks for the user" in the M3 log (signature pad, display
-   scaling, touchpad) and decides on Remove Background (ONNX model or leave it hidden).
-2. M4: panels (Adjust Color, Adjust Size, Inspector, Assign Profile, Export, Settings incl. background colour, Signatures).
+1. The user runs the open checks in the M3 and M4 logs ("Checks for the user") and decides on Remove Background
+   (ONNX model or leave it hidden).
+2. M5: PDF engine (MuPDF wrapper in `OpenPreview.Pdf`), then Export as PDF and the PDF parts of the panels.
 
 ## Decisions
 | Date | Decision | Why |
@@ -47,6 +47,13 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-25 | Interim until M7: unsaved-changes prompt on close (Save / Don't Save / Cancel), Save As dialog, PageUp/PageDown/Home/End switch frames | Preview autosaves (versions) and has a Go menu; both come with M7. |
 | 2026-11-25 | Remove Background hidden | Windows has no Vision foreground-mask API; the plan allows an ONNX model only with the user's OK (not given yet). |
 | 2026-11-25 | Snapshot harness: `OpenPreview.exe --snapshot <dir> <file>... [--do <action>]... [--size w,h]` | Drives the real window and editor (commands, drags, clicks, keys, typing, wheel, tools, save), captures window and canvas PNGs and a state log `snapshot.txt`. In-memory settings. Test aid only. |
+| 2026-11-27 | Panel logic in `OpenPreview.Editing` (`AdjustSizeModel`, `AdjustColorModel` + `AdjustmentSession`, `InspectorModel`, `ByteSize`) and `PreviewCore.ColorProfiles`; the WinUI panels only show and forward | Same split as M3: the behaviour is unit-tested without UI. |
+| 2026-11-27 | Adjust Color and Inspector are floating tool windows (`PanelWindow`): kept above the app's windows, hidden while another app is in front and shown again when it returns, closing only hides; both follow the active image window | NSPanel isFloatingPanel + hidesOnDeactivate in the macOS port. Settings is a normal window. |
+| 2026-11-27 | Live colour preview: images over 2 MP show an adjusted copy at screen size (long side a power of two, 512–2048) while the full image is adjusted in the background | Core Image renders on the GPU on macOS; our filters are CPU. Threshold and sizes inferred. |
+| 2026-11-27 | Export As…: an options sheet (format, quality for lossy formats) and then the Windows save dialog | The system save dialog cannot host ImageKit-like controls. Default quality: the file's stored quality, else 0.85 (inferred, as Save). Export as PDF… waits for M5. |
+| 2026-11-27 | Assign Profile offers the macOS port's fixed list; the values are reinterpreted in that space and converted into the sRGB buffer; labels say "Color Profile" | Windows has no ColorSync; the buffer is 8-bit sRGB (see Known problems). |
+| 2026-11-27 | Show Location Info opens OpenStreetMap in the browser | Preview opens Maps; Windows has no maps app any more (inferred substitute). |
+| 2026-11-27 | Settings in the File menu (Ctrl+,), panes General and Images; PDF pane with M6 | Windows has no app menu. |
 | 2026-11-27 | Clipboard: Copy puts "PNG" (with alpha) and CF_DIB (32-bit, on white). Paste reads PNG, then the DIB variant the source placed first (CF_DIB or CF_DIBV5), then copied image files (CF_HDROP). DIB conversion lives in `OpenPreview.Imaging.ClipboardImage` (unit-tested) | PNG is what Preview puts on the pasteboard; CF_DIB is what most Windows apps read. A CF_DIBV5 synthesized by Windows can lose the alpha of the source's own CF_DIB, so the listed-first variant wins. |
 
 ## Toolchain (checked 2026-11-23)
@@ -70,6 +77,11 @@ dotnet test OpenPreview.sln
 ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM64`.
 Snapshot run (test aid): `OpenPreview.exe --snapshot <out-dir> <file> --do drag:10,10,200,150 --do cropToSelection`;
 actions are listed in `SnapshotRun.cs`. Writes `<n>-<file>-window.png`, `<n>-<file>-canvas.png` and `snapshot.txt`.
+Panels and dialogs (M4): `--do adjust:Exposure=0.8`, `--do inspector:Keywords`, `--do settings:Images`, `--do command:showAdjustSize`
+(runs a command without waiting), then `--do ui:set:combo:0=640 × 480`, `--do ui:set:text:2=300@inspector`, `--do ui:press:PrimaryButton`
+(controls of the open dialog, or of a panel with `@color`/`@inspector`/`@settings`, set through the visual tree and UI
+Automation) and `--do ui:capture:<file>.png` (the dialog or panel rendered with RenderTargetBitmap; window captures of the
+Mica panels come out black). Each action line also gives its time and the time of the last display image.
 
 ## Layout
 | Path | What |
@@ -77,7 +89,7 @@ actions are listed in `SnapshotRun.cs`. Writes `<n>-<file>-window.png`, `<n>-<fi
 | `windows/OpenPreview.sln` | Solution |
 | `windows/src/PreviewCore` | Ported algorithms (net10.0, no UI) |
 | `windows/src/OpenPreview.Pdf` | MuPDF wrapper (M5), empty |
-| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
+| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons; panels `PanelWindow`, `AdjustColorPanel`, `InspectorPanel`, `SettingsWindow`, `PanelDialogs` for Adjust Size, Assign Profile, Export), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
 | `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8), empty WinExe |
 | `windows/src/OpenPreview.ShellExt` | Preview handler + thumbnail provider (M9), empty |
@@ -232,6 +244,55 @@ distance from the Windows settings.
 Inherited from the macOS port (kept for parity): selecting a pasted image syncs line width 0 into the tool settings, so
 the next shapes are drawn without an outline until the width is changed.
 
+### M4 — Panels (done 2026-11-27, live click-through pending)
+Adjust Color (histogram with levels knobs, nine sliders, white point dropper, Auto Levels, Reset All), Adjust Size,
+Inspector (General Info, More Info with sub-tabs and GPS actions, Keywords, Annotations), Assign Profile, Export As…,
+Settings (General: window background + Reset; Images: 100 % scale, how files open), Show Location Info. Signatures were
+done in M3. The Markup bar's Adjust Color / Adjust Size buttons now work.
+
+Verified on the PC:
+- `dotnet test OpenPreview.sln -p:Platform=x64` → PreviewCore.Tests 89, OpenPreview.Imaging.Tests 62, OpenPreview.Editing.Tests
+  149 passed; 0 failed, 0 skipped. Build x64 0 warnings, 0 errors; app for ARM64 0 warnings (built, not run).
+- New tests, written before the code (no Swift tests exist for the panels): AdjustSizeTests 16 (presets, units,
+  resolution, resample off, resulting size, alternate size, byte sizes), AdjustColorPanelTests 11 (rows and transformers,
+  2.2 levels knobs, one undo step per drag, Levels/Auto Levels/Reset All/White Balance undo names, histogram),
+  InspectorTests 14 (General rows, type names, More Info groups, keywords with undo names and duplicates, location,
+  annotations), AssignProfileTests 6 (sRGB identity, P3/Adobe/ROMM/BT.709/Generic RGB conversions, grey-only grey profile).
+- Scripted runs of the real app (snapshot harness; panels driven through their own code, dialogs and panel controls
+  through the visual tree and UI Automation, captures rendered from XAML and checked by eye):
+  - Adjust Color: slider changes update the image and make one undo step named after the slider; Auto Levels, Reset All;
+    white point dropper armed by the panel button and taken by a canvas click ("White Balance Change"); the saved PNG
+    carries the adjustments (mean red 154 → 194 with Exposure 0.8).
+  - Live preview on a 9000 × 6000 image: the first change builds the reduced copies (~0.8 s once), then a slider step
+    takes 4 ms plus 8–12 ms to draw; the full-resolution image follows in the background.
+  - Adjust Size dialog: preset 640 × 480 → 320 × 480 ("Size Change"); Resample off + 300 pixels/inch → "Resolution Change",
+    300 dpi kept through PNG save and reopen.
+  - Assign Profile dialog: Display P3 and Adobe RGB (1998) → "Assign Profile", shown in the Inspector.
+  - Inspector: General Info with the user's number and date formats, More Info sub-tabs General/TIFF/GPS/IPTC/JFIF,
+    Keywords added through the + button and the row's text box, duplicate alert "Keyword “harbour” already exists.",
+    keywords kept through JPEG save and reopen, Remove Location Info kept through save.
+  - Export: options sheet (no quality for PNG, slider for JPEG); JPEG at 0.2 → 16.8 KB, at 0.95 → 38.7 KB; PNG and TIFF
+    written; the document stays unedited.
+  - Settings: both panes render; "Size on screen equals size on printout" shows a 300 dpi image at printed size.
+- Bugs found that way and fixed: Adjust Size reacted to its own field updates (WinUI raises TextChanged later), so a preset
+  fell back to Custom and the resolution drifted to 72.07; a new keyword row did not get focus; the first slider step on a
+  54 MP image took ~1.5 s (histogram reduction now cached, preview sized to the screen); Reset All during a pending slider
+  commit.
+
+Checks for the user (not run by me; the PC was locked while I worked):
+- With the mouse: drag Adjust Color sliders and the histogram knobs (one undo step per drag, Ctrl+Z from the panel), click
+  the dropper and then the image; keyboard on the histogram (arrows, Tab between knobs).
+- Settings › General: pick a window background colour, then Reset.
+- File › Export As…: choose JPEG and a quality, save through the Windows dialog, open the result.
+- Switch to another app and back: the panels hide and come back; Ctrl+I toggles the Inspector.
+- Inspector Keywords: double-click or F2 to rename, Enter/Escape, − to remove; More Info › GPS › Show in Maps.
+
+Inferred (marked in the code): the 2 MP live-preview threshold and proxy sizes; default export quality 0.85; panel
+placement beside the image window on first show; Assign Profile primaries and transfer functions from the standards (how
+ColorSync renders them was not observed); keyword undo names on rename-to-empty ("Rename Keyword", as the macOS port);
+file sizes in Windows units (1024, three digits, as Explorer) and dates in the short date + time format of the user's
+locale; OpenStreetMap for Show Location Info; the histogram's Tab leaving after the last knob (Preview cycles).
+
 ## Known problems / open items
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
   re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
@@ -242,18 +303,22 @@ the next shapes are drawn without an outline until the width is changed.
 - WIC JPEG quality scale differs from ImageIO's, so the same slider value gives other file sizes.
 - MSIX packaging not exercised yet (see Decisions).
 - Colour cross-check against macOS renders pending (needs the Mac, see M1).
-- `RGBABuffer` is 8-bit sRGB: 16-bit and wide-gamut images lose precision/gamut; Assign Profile not ported (needs a
-  colour-managed buffer). Decide in M2 (WIC can decode to 16-bit and convert profiles) / M4.
+- `RGBABuffer` is 8-bit sRGB: 16-bit and wide-gamut images lose precision/gamut. Assign Profile (M4) therefore converts
+  the reinterpreted colours into sRGB: colours outside sRGB are clipped and the file is saved as untagged sRGB, where
+  Preview keeps the values and embeds the profile. Needs a colour-managed buffer (WIC can decode 16-bit and convert
+  profiles); not scheduled yet.
 - Remove Background hidden (M3): needs an ONNX model, only with the user's OK. Windows App SDK's `ImageObjectExtractor`
   (Copilot+ PCs only) might be another route; not checked.
 - PreviewCore's software canvas draws no text by itself; the app passes `Win2DTextRasterizer` (M3), so saved files
   include text. Tests that flatten text need a rasterizer.
 - Loupe and other clipped image draws in the software canvas sample the whole canvas (correct but slow on large images);
   optimise with clip bounds if it becomes noticeable (not measured in M3).
-- Colour filters use per-pixel delegates; fine for proxies, may need vectorising for full-resolution export (M4).
-- Disabled until M4: Inspector, Adjust Color, Adjust Size, Export, Assign Profile. Until M7: sidebar and page items of
-  the View menu, autosave/versions, Go menu.
-- Each frame change recomputes the full-resolution adjusted image (no proxy yet); the live colour proxy comes with M4.
+- Colour filters run on the CPU with a float copy of the image (16 bytes per pixel: ~860 MB for a 54 MP photo) for the
+  full-resolution result (background display, save, export). The live preview uses a reduced copy (M4). Vectorising or
+  working in strips would cut time and memory; not measured beyond the 54 MP run in the M4 log.
+- Disabled until M5: Export as PDF…. Until M6: the PDF pane of Settings, PDF tabs of the Inspector. Until M7: sidebar
+  and page items of the View menu, autosave/versions, Go menu.
+- Assign Profile lists the macOS port's fixed set of colour spaces, not the profiles installed on the PC.
 - Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).
 - `Microsoft.WindowsAppSDK` 2.7 brings `Microsoft.WindowsAppSDK.ML` and a 23.6 MB `onnxruntime.dll` into the output;
   trim with component packages in M10.

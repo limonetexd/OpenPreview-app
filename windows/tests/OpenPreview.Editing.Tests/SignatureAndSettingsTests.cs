@@ -59,13 +59,23 @@ public class SignatureAndSettingsTests
             var prefs = new Prefs(a);
             Assert.True(prefs.ShowImageBackground);          // Preview default
             Assert.False(prefs.RespectDpiForScale);
+            Assert.False(prefs.OpenEachFileInOwnWindow);
             Assert.Null(prefs.BackgroundColor);
             prefs.ShowImageBackground = false;
+            prefs.RespectDpiForScale = true;
+            prefs.OpenEachFileInOwnWindow = true;
             prefs.BackgroundColor = new RGBAColor(0.2, 0.4, 0.6, 1);
             var b = new Prefs(new JsonSettingsStore(path));
             Assert.False(b.ShowImageBackground);
+            Assert.True(b.RespectDpiForScale);
+            Assert.True(b.OpenEachFileInOwnWindow);
             Assert.Equal(new RGBAColor(0.2, 0.4, 0.6, 1), b.BackgroundColor);
-            Assert.Contains("PVShowImageBackground", File.ReadAllText(path));
+            var json = File.ReadAllText(path);
+            Assert.Contains("PVShowImageBackground", json);
+            Assert.Contains("PVImageRespectDPIForScaleMode", json);
+            Assert.Contains("PVImageOpensNewWindowPerDocument", json);
+            b.BackgroundColor = null;                         // Settings › General › Reset
+            Assert.Null(new Prefs(new JsonSettingsStore(path)).BackgroundColor);
         }
         finally
         {

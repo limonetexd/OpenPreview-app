@@ -75,20 +75,26 @@ internal sealed partial class SnapshotRun
                 var w = DocumentWindow.All.LastOrDefault();
                 if (w is null) break;
                 string result;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 try { result = Perform(w, a) ? "ok" : "not handled"; }
                 catch (Exception e) { result = "error: " + e.Message; }
-                Log($"action {a}: {result} (tool {w.Tools.Tool})");
+                long ms = clock.ElapsedMilliseconds;
                 await Task.Delay(350);
+                foreach (var (root, name) in _pendingCaptures) await SaveXaml(root, name);
+                _pendingCaptures.Clear();
+                Log($"action {a}: {result} (tool {w.Tools.Tool}, {ms} ms; display {w.View?.LastDisplayMilliseconds ?? 0} ms)");
             }
             await Task.Delay(1000);
             int n = 0;
             foreach (var w in DocumentWindow.All.ToList()) Capture(w, n++);
+            await CapturePanels();
         }
         catch (Exception e)
         {
             Log($"run failed: {e}");
         }
         File.WriteAllText(Path.Combine(_outDir, "snapshot.txt"), _log.ToString());
+        Views.SettingsWindow.Open?.Close();
         foreach (var w in DocumentWindow.All.ToList()) w.ForceClose();
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
@@ -214,6 +220,80 @@ internal sealed partial class SnapshotRun
                 view.Editor.PasteImage(img, WicImageCodec.Shared.Encode([new DecodedFrame(img, new ImageProperties())], "public.png"));
                 return true;
             }
+            // M4 panels: the same models and panel code as the controls.
+            case "adjust" when w.Document is not null:
+            {
+                var kv = arg.Split('=', 2);
+                var panel = Views.AdjustColorPanel.Shared;
+                panel.Show(w);
+                if (kv.Length != 2 || !double.TryParse(kv[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return kv[0].Length == 0;
+                return panel.SetSlider(kv[0], v);
+            }
+            case "whitePointDropper" when w.Document is not null:
+                Views.AdjustColorPanel.Shared.Show(w);
+                Views.AdjustColorPanel.Shared.ArmDropper();
+                return w.View?.Editor.EyedropperHandler is not null;
+            case "autoLevels" when w.Document is { } doc:
+                return AdjustColorModel.AutoLevels(doc);
+            case "resetAll" when w.Document is { } doc:
+                return AdjustColorModel.ResetAll(doc);
+            case "whitePoint" when w.Document is { } doc && nums.Length >= 2:
+                return AdjustColorModel.SetWhitePoint(doc, new PointD(nums[0], nums[1]));
+            case "adjustSize" when w.Document?.CurrentFrame is { } frame:
+            {
+                // adjustSize:width,height[,dpi][,keep]  (keep = without resampling)
+                var m = new AdjustSizeModel(frame.PixelSize, frame.Dpi, null) { Resample = !arg.EndsWith(",keep"), ScaleProportionally = false };
+                if (nums.Length >= 3) m.SetResolution(nums[2]);
+                if (m.Resample && nums.Length >= 2) { m.SetWidth(nums[0]); m.SetHeight(nums[1]); }
+                Log($"  adjust size: {m.ResultPixels.Width}x{m.ResultPixels.Height} at {m.Dpi:0.##} dpi, {m.ResultText}, undo {m.UndoName}");
+                return m.Apply(w.Document);
+            }
+            case "assignProfile" when w.Document is { } doc:
+            {
+                var p = ColorProfiles.Assignable.FirstOrDefault(x => x.Name.Equals(arg, StringComparison.OrdinalIgnoreCase));
+                return p is not null && doc.Edit("Assign Profile", f => f.Assign(p));
+            }
+            case "keyword" when w.Document is { } doc:
+            {
+                var parts = arg.Split(':', 3);
+                return parts[0] switch
+                {
+                    "add" when parts.Length >= 2 => InspectorModel.AddKeyword(doc, parts[1]) == KeywordResult.Changed,
+                    "rename" when parts.Length == 3 => InspectorModel.RenameKeyword(doc, int.Parse(parts[1], CultureInfo.InvariantCulture), parts[2]) == KeywordResult.Changed,
+                    "remove" when parts.Length >= 2 => InspectorModel.RemoveKeywords(doc, parts[1].Split(',').Select(s => int.Parse(s, CultureInfo.InvariantCulture))),
+                    _ => false,
+                };
+            }
+            case "removeLocation" when w.Document is { } doc:
+                return InspectorModel.RemoveLocationInfo(doc);
+            case "inspector":
+            {
+                var panel = Views.InspectorPanel.Shared;
+                if (!panel.IsShown) panel.Toggle(w);
+                if (arg.Length > 0) panel.SelectTab(arg);
+                return true;
+            }
+            case "export" when w.Document is { } doc:
+            {
+                // export:path|type[|quality]
+                var parts = arg.Split('|');
+                if (parts.Length < 2) return false;
+                double? q = parts.Length > 2 ? double.Parse(parts[2], CultureInfo.InvariantCulture) : null;
+                doc.Export(parts[0], parts[1], q);
+                return true;
+            }
+            // Dialogs and panel controls driven through the visual tree and UI Automation (no real input needed):
+            // command:<id> runs a window command without waiting (it may open a dialog);
+            // ui:set:<kind>:<n>=<value> sets the n-th TextBox/ComboBox/CheckBox of the open dialog or a panel;
+            // ui:press:<name> invokes the button with that Name or automation name; ui:capture:<file> saves the dialog.
+            case "command":
+                return w.Perform(arg);
+            case "ui":
+                return Ui(w, arg);
+            case "settings":
+                Views.SettingsWindow.ShowShared(_prefs);
+                if (arg.Length > 0) Views.SettingsWindow.Open?.SelectPane(arg);
+                return true;
             case "save" when w.Document is { } doc:
             {
                 var type = Path.GetExtension(arg).ToLowerInvariant() switch
@@ -245,6 +325,112 @@ internal sealed partial class SnapshotRun
         }
     }
 
+    private static IEnumerable<Microsoft.UI.Xaml.DependencyObject> Descendants(Microsoft.UI.Xaml.DependencyObject root)
+    {
+        int n = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var c = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            yield return c;
+            foreach (var d in Descendants(c)) yield return d;
+        }
+    }
+
+    /// <summary>The open dialog of the window, else the visible panel whose title starts with the given text.</summary>
+    private static Microsoft.UI.Xaml.FrameworkElement? UiRoot(DocumentWindow w, string? panel)
+    {
+        if (panel is null && w.Content.XamlRoot is { } xr &&
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Select(p => p.Child).OfType<Microsoft.UI.Xaml.Controls.ContentDialog>().FirstOrDefault() is { } d)
+            return d;
+        Microsoft.UI.Xaml.Window? host = panel switch
+        {
+            "inspector" when Views.InspectorPanel.IfCreated is { IsShown: true } i => i,
+            "color" when Views.AdjustColorPanel.IfCreated is { IsShown: true } c => c,
+            "settings" => Views.SettingsWindow.Open,
+            _ => null,
+        };
+        if (host?.Content is not Microsoft.UI.Xaml.FrameworkElement content) return null;
+        // A dialog shown by the panel (e.g. the duplicate keyword alert) comes first.
+        return content.XamlRoot is { } r && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(r).Select(p => p.Child)
+            .OfType<Microsoft.UI.Xaml.Controls.ContentDialog>().FirstOrDefault() is { } dialog ? dialog : content;
+    }
+
+    private bool Ui(DocumentWindow w, string arg)
+    {
+        // ui:<verb>:...[@panel]
+        string? panel = null;
+        int at = arg.LastIndexOf('@');
+        if (at > 0) { panel = arg[(at + 1)..]; arg = arg[..at]; }
+        var parts = arg.Split(':', 3);
+        var root = UiRoot(w, panel);
+        if (root is null) return false;
+        // Template parts (the hidden text box of every ComboBox) are not the dialog's own fields.
+        var all = Descendants(root).Where(d => d is not Microsoft.UI.Xaml.Controls.TextBox { Name: "EditableText" }).ToList();
+        switch (parts[0])
+        {
+            case "set" when parts.Length == 3:
+            {
+                var kv = parts[2].Split('=', 2);
+                int n = int.Parse(kv[0], CultureInfo.InvariantCulture);
+                string value = kv.Length > 1 ? kv[1] : "";
+                switch (parts[1])
+                {
+                    case "text" when all.OfType<Microsoft.UI.Xaml.Controls.TextBox>().ElementAtOrDefault(n) is { } t:
+                        t.Text = value;
+                        return true;
+                    case "combo" when all.OfType<Microsoft.UI.Xaml.Controls.ComboBox>().ElementAtOrDefault(n) is { } c:
+                        foreach (var item in c.Items)
+                        {
+                            var text = item is Microsoft.UI.Xaml.Controls.ContentControl cc ? cc.Content?.ToString() : item?.ToString();
+                            if (text == value) { c.SelectedItem = item; return true; }
+                        }
+                        return false;
+                    case "check" when all.OfType<Microsoft.UI.Xaml.Controls.CheckBox>().ElementAtOrDefault(n) is { } k:
+                        k.IsChecked = value == "true";
+                        return true;
+                    case "radio" when all.OfType<Microsoft.UI.Xaml.Controls.RadioButtons>().ElementAtOrDefault(n) is { } rb:
+                        rb.SelectedIndex = int.Parse(value, CultureInfo.InvariantCulture);
+                        return true;
+                    case "slider" when all.OfType<Microsoft.UI.Xaml.Controls.Slider>().ElementAtOrDefault(n) is { } sl:
+                        sl.Value = double.Parse(value, CultureInfo.InvariantCulture);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+            case "press" when parts.Length >= 2:
+            {
+                var b = all.OfType<Microsoft.UI.Xaml.Controls.Primitives.ButtonBase>().FirstOrDefault(x =>
+                    x.Name == parts[1] || Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(x) == parts[1] || x.Content?.ToString() == parts[1]);
+                if (b is null) return false;
+                if (b is Microsoft.UI.Xaml.Controls.Button button) new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+                else if (b is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton toggle) new Microsoft.UI.Xaml.Automation.Peers.ToggleButtonAutomationPeer(toggle).Toggle();
+                return true;
+            }
+            case "focusout":
+                // Move focus off a text box being edited (commits it, as clicking elsewhere does).
+                return all.OfType<Microsoft.UI.Xaml.Controls.Control>().FirstOrDefault(c => c.IsTabStop && c is not Microsoft.UI.Xaml.Controls.TextBox)?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic) ?? false;
+            case "capture" when parts.Length >= 2:
+                Log($"  {(root is Microsoft.UI.Xaml.Controls.ContentDialog cd ? $"dialog \"{cd.Title}\"" : "panel")}: {string.Join(" | ", all.Select(UiText).Where(t => t is not null))}");
+                _pendingCaptures.Add((root, parts[1]));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private readonly List<(Microsoft.UI.Xaml.UIElement Root, string Name)> _pendingCaptures = [];
+
+    private static string? UiText(Microsoft.UI.Xaml.DependencyObject d) => d switch
+    {
+        Microsoft.UI.Xaml.Controls.TextBox t => $"[{t.Text}]",
+        Microsoft.UI.Xaml.Controls.ComboBox c => $"<{(c.SelectedItem is Microsoft.UI.Xaml.Controls.ContentControl cc ? cc.Content : c.SelectedItem)}>",
+        Microsoft.UI.Xaml.Controls.CheckBox k => $"{k.Content}={k.IsChecked}",
+        Microsoft.UI.Xaml.Controls.Slider s => $"slider {s.Value:0.##}",
+        Microsoft.UI.Xaml.Controls.TextBlock tb when tb.Text.Length > 0 => tb.Text,
+        _ => null,
+    };
+
     private static RGBAColor Hex(string s)
     {
         s = s.TrimStart('#');
@@ -267,8 +453,50 @@ internal sealed partial class SnapshotRun
         Log($"  view {vp.ViewSize.Width:0}x{vp.ViewSize.Height:0} mag {vp.Magnification:0.####} fit {vp.FitsWindow} scroll {vp.ScrollX:0.#},{vp.ScrollY:0.#} imageRect {Rect(vp.ImageRectInView)}");
         Log($"  selection {(e.Selection is null ? "none" : e.Selection.GetType().Name + " " + Rect(e.Selection.Bounds))} selectedShape {(e.SelectedShape is null ? "none" : "yes")} editing {(e.EditingShape is null ? "no" : "yes")} magnifier {e.MagnifierOn}");
         Log($"  undo \"{doc.UndoManager.UndoActionName}\" redo \"{doc.UndoManager.RedoActionName}\" tool {w.Tools.Tool}");
+        if (!f.Adjustments.IsNeutral) Log($"  adjustments {f.Adjustments}; last display image {view.LastDisplayMilliseconds} ms");
+        Log($"  dpi {f.Dpi:0.##} profile {(f.Properties.TryGetValue(ImageProperties.ProfileName, out var pn) ? pn : "-")} keywords [{string.Join(", ", InspectorModel.Keywords(f))}] location {(InspectorModel.Location(f) is { } loc ? $"{loc.Latitude:0.####},{loc.Longitude:0.####}" : "none")}");
         foreach (var s in f.Markup)
             Log($"  markup {s.Kind}{(s.ImageData is null ? "" : "(image)")} frame {Rect(s.Frame)} stroke {s.StrokeColor} width {s.LineWidth:0.##} text '{s.Text}'");
+    }
+
+    /// <summary>
+    /// Open panels: their XAML content rendered to PNG (RenderTargetBitmap; window captures of Mica windows come out
+    /// black) plus a line of their state.
+    /// </summary>
+    private async Task CapturePanels()
+    {
+        if (Views.AdjustColorPanel.IfCreated is { IsShown: true } color)
+        {
+            await SaveXaml(color.Content, "panel-adjust-color.png");
+            Log($"panel Adjust Color: {color.Describe()}");
+        }
+        if (Views.InspectorPanel.IfCreated is { IsShown: true } inspector)
+        {
+            await SaveXaml(inspector.Content, "panel-inspector.png");
+            Log($"panel Inspector: {inspector.Describe()}");
+        }
+        if (Views.SettingsWindow.Open is { } settings)
+        {
+            await SaveXaml(settings.Content, "settings.png");
+            Log($"settings window open");
+        }
+    }
+
+    private async Task SaveXaml(Microsoft.UI.Xaml.UIElement? root, string name)
+    {
+        if (root is null) return;
+        try
+        {
+            var rtb = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+            await rtb.RenderAsync(root);
+            var pixels = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(await rtb.GetPixelsAsync());
+            var img = Win2DExtensions.FromPremultipliedBgra(pixels, rtb.PixelWidth, rtb.PixelHeight);
+            File.WriteAllBytes(Path.Combine(_outDir, name), WicImageCodec.Shared.Encode([new DecodedFrame(img, new ImageProperties())], "public.png"));
+        }
+        catch (Exception e)
+        {
+            Log($"  capture {name} failed: {e.Message}");
+        }
     }
 
     private static string Rect(RectD r) => r.IsNull ? "null" : $"({r.X:0.#},{r.Y:0.#} {r.Width:0.#}x{r.Height:0.#})";
@@ -288,6 +516,7 @@ internal static partial class WindowCapture
     [LibraryImport("gdi32.dll")] private static partial nint SelectObject(nint hdc, nint obj);
     [LibraryImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DeleteObject(nint obj);
     [LibraryImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DeleteDC(nint hdc);
+    [LibraryImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool BitBlt(nint dst, int x, int y, int w, int h, nint src, int sx, int sy, uint rop);
     [LibraryImport("gdi32.dll")] private static unsafe partial int GetDIBits(nint hdc, nint bmp, uint start, uint lines, byte* bits, BITMAPINFOHEADER* info, uint usage);
 
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
@@ -300,7 +529,9 @@ internal static partial class WindowCapture
         public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant;
     }
 
-    public static unsafe byte[]? Capture(nint hwnd)
+    /// <param name="fromScreen">Copy the window's area of the screen instead (windows with a Mica backdrop, which
+    /// PrintWindow returns black); the window must be visible and in front.</param>
+    public static unsafe byte[]? Capture(nint hwnd, bool fromScreen = false)
     {
         if (!GetWindowRect(hwnd, out var r)) return null;
         int w = r.Right - r.Left, h = r.Bottom - r.Top;
@@ -311,7 +542,8 @@ internal static partial class WindowCapture
         var old = SelectObject(dc, bmp);
         try
         {
-            PrintWindow(hwnd, dc, 2);
+            if (fromScreen) BitBlt(dc, 0, 0, w, h, screen, r.Left, r.Top, 0x00CC0020 | 0x40000000);   // SRCCOPY | CAPTUREBLT
+            else PrintWindow(hwnd, dc, 2);
             var info = new BITMAPINFOHEADER { Size = 40, Width = w, Height = -h, Planes = 1, BitCount = 32 };
             var bgra = new byte[w * h * 4];
             fixed (byte* p = bgra) GetDIBits(dc, bmp, 0, (uint)h, p, &info, 0);
