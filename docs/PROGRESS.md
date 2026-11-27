@@ -20,6 +20,9 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 1. The user runs the open checks in the M3 and M4 logs ("Checks for the user") and decides on Remove Background
    (ONNX model or leave it hidden).
 2. M5: PDF engine (MuPDF wrapper in `OpenPreview.Pdf`), then Export as PDF and the PDF parts of the panels.
+   Blocked on a choice by the user: the PC has no C compiler (no Visual Studio), so MuPDF either needs Visual Studio
+   2022 Build Tools (C++ workload, several GB) to build the official source for x64 and ARM64, or a prebuilt MuPDF
+   package (download; which architectures it covers is not checked yet).
 
 ## Decisions
 | Date | Decision | Why |
