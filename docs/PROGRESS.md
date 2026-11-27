@@ -6,7 +6,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M0 — Environment and skeleton
 - [x] M1 — PreviewCore port (algorithms + tests) — colour cross-check against macOS renders pending (needs the Mac)
 - [x] M2 — Image codecs (WIC)
-- [x] M3 — Image window — checks for the user pending (clipboard with other apps, Share, signature pad, display scaling, touchpad)
+- [x] M3 — Image window — checks for the user pending (signature pad, display scaling, touchpad)
 - [ ] M4 — Panels
 - [ ] M5 — PDF engine (MuPDF)
 - [ ] M6 — PDF window
@@ -17,8 +17,8 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-1. The user runs the M3 checks listed under "Checks for the user" in the M3 log and decides on Remove Background
-   (ONNX model or leave it hidden).
+1. The user runs the remaining M3 checks listed under "Checks for the user" in the M3 log (signature pad, display
+   scaling, touchpad) and decides on Remove Background (ONNX model or leave it hidden).
 2. M4: panels (Adjust Color, Adjust Size, Inspector, Assign Profile, Export, Settings incl. background colour, Signatures).
 
 ## Decisions
@@ -47,6 +47,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-25 | Interim until M7: unsaved-changes prompt on close (Save / Don't Save / Cancel), Save As dialog, PageUp/PageDown/Home/End switch frames | Preview autosaves (versions) and has a Go menu; both come with M7. |
 | 2026-11-25 | Remove Background hidden | Windows has no Vision foreground-mask API; the plan allows an ONNX model only with the user's OK (not given yet). |
 | 2026-11-25 | Snapshot harness: `OpenPreview.exe --snapshot <dir> <file>... [--do <action>]... [--size w,h]` | Drives the real window and editor (commands, drags, clicks, keys, typing, wheel, tools, save), captures window and canvas PNGs and a state log `snapshot.txt`. In-memory settings. Test aid only. |
+| 2026-11-27 | Clipboard: Copy puts "PNG" (with alpha) and CF_DIB (32-bit, on white). Paste reads PNG, then the DIB variant the source placed first (CF_DIB or CF_DIBV5), then copied image files (CF_HDROP). DIB conversion lives in `OpenPreview.Imaging.ClipboardImage` (unit-tested) | PNG is what Preview puts on the pasteboard; CF_DIB is what most Windows apps read. A CF_DIBV5 synthesized by Windows can lose the alpha of the source's own CF_DIB, so the listed-first variant wins. |
 
 ## Toolchain (checked 2026-11-23)
 | Item | State |
@@ -80,7 +81,7 @@ actions are listed in `SnapshotRun.cs`. Writes `<n>-<file>-window.png`, `<n>-<fi
 | `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8), empty WinExe |
 | `windows/src/OpenPreview.ShellExt` | Preview handler + thumbnail provider (M9), empty |
-| `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits |
+| `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits, clipboard DIB conversion (`ClipboardImage`) |
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
 | `windows/tests/OpenPreview.Imaging.Tests` | Codec tests (WIC, needs Windows) |
 | `windows/tests/OpenPreview.Editing.Tests` | Editor tests (document tests use the WIC codec, so Windows TFM) |
@@ -192,10 +193,31 @@ Verified on the PC:
 - Bugs found that way and fixed: title kept "— Edited" one step late after undo/redo; Ctrl+W closed an edited window
   without asking; seam between GPU tiles on very large images.
 
+Clipboard and Share (2026-11-27, follow-up to M3; the user's clipboard was saved before and put back after):
+- `dotnet test OpenPreview.sln -p:Platform=x64` → PreviewCore.Tests 83, OpenPreview.Imaging.Tests 62 (15 new in
+  `ClipboardImageTests`, written before the code), OpenPreview.Editing.Tests 108 passed; 0 failed, 0 skipped. Build 0 warnings.
+- Copy (snapshot runs + clipboard dump): rectangle on `transparent.png` → PNG identical to the source crop incl. alpha,
+  CF_DIB and the synthesized CF_DIBV5 equal to the crop on white (max difference 0); ellipse → transparent corners in the
+  PNG, white in the DIB; Cut → clipboard has the picture, undo name "Delete" (as the macOS port: copy + delete).
+  Read back through other apps' frameworks: WinForms `GetImage` and WPF `GetImage` get the DIB, WinForms
+  `GetData("PNG")` gets alpha, WinRT `GetBitmapAsync` gets the DIB.
+- Paste (snapshot runs, composite compared with the source): exact (max 0) from PNG, 32-bit CF_DIB with alpha, top-down
+  DIB, CF_DIBV5 with an alpha mask, WinRT `DataPackage.SetBitmap`, copied file (CF_HDROP, and WinRT `SetStorageItems`).
+  Opaque as expected from 24-bit DIB, 24-bit DIB with a colour table, 32-bit DIB with all-zero alpha, WPF `SetImage`
+  (WPF's own DIB is already opaque). WinForms `SetImage`: max 47 at a few edge pixels (WinForms' own conversion).
+  Text only: Paste disabled, beep. PNG cut after its header: nothing pasted, no crash.
+- Live on the running app (mouse/keyboard via computer use): Edit ▸ Paste disabled with text on the clipboard; a PNG put
+  on the clipboard while OpenPreview stayed in front → Ctrl+V pasted it at once. Share button → Windows share sheet with
+  the file: unedited → the original file (32.9 KB); edited → a temporary copy showing the edits.
+- Bugs found and fixed: Paste preferred the CF_DIBV5 that Windows synthesizes, which lost alpha detail (WinRT source:
+  max error 204 → 0); 24/32-bit DIBs with a colour table were read from the wrong offset; Paste and Ctrl+V stayed
+  disabled when the clipboard changed while the window was active (now `ClipboardWatcher`, WM_CLIPBOARDUPDATE);
+  a COM error from damaged clipboard data is caught; temporary share copies are deleted after a day (were never deleted).
+- Not run: real Paint, Word and File Explorer (access declined); their clipboard formats were reproduced instead.
+- Inferred: CF_DIB flattened on white; a 32-bit DIB whose alpha bytes are all zero is opaque; copied image files are
+  pasted (first one that decodes); temporary share copies kept for a day.
+
 Checks for the user (not run by me):
-- Copy/Cut from OpenPreview and paste into another app (PNG and DIB); Paste from another app or a copied file. Not run
-  because it would replace the clipboard contents.
-- Share button opens the Windows share sheet with the file (an edited image is shared as a temporary copy).
 - Tools ▸ Annotate ▸ Signature ▸ Create Signature…: draw with mouse/pen, Done, place it (the scripted run only added a
   stored signature).
 - Display scaling 150 %/200 %: 1 image pixel = 1 DIP at 100 %, drawing crisp, handles and cursors in place.

@@ -1,23 +1,24 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using OpenPreview.Imaging;
 using PreviewCore;
 
 namespace OpenPreview.Services;
 
 /// <summary>
-/// Image copy/paste on the Windows clipboard. Copy publishes "PNG" (keeps transparency, as Preview's PNG type) and
-/// CF_DIB (32-bit, flattened on white for applications that ignore alpha: inferred). Paste reads PNG, then
-/// CF_DIBV5/CF_DIB, then an image file (CF_HDROP).
+/// Image copy/paste on the Windows clipboard (formats and DIB conversion in <see cref="ClipboardImage"/>). Copy
+/// publishes "PNG" and CF_DIB; Paste reads PNG, then the DIB the source placed, then a copied image file (CF_HDROP).
 /// </summary>
 internal static partial class ImageClipboard
 {
-    private const uint CF_DIB = 8, CF_HDROP = 15, CF_DIBV5 = 17, GMEM_MOVEABLE = 0x0002;
+    private const uint CF_DIB = ClipboardImage.CF_DIB, CF_HDROP = ClipboardImage.CF_HDROP, CF_DIBV5 = ClipboardImage.CF_DIBV5;
+    private const uint GMEM_MOVEABLE = 0x0002;
 
     [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool OpenClipboard(nint hwnd);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseClipboard();
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool EmptyClipboard();
     [LibraryImport("user32.dll")] private static partial nint SetClipboardData(uint format, nint mem);
     [LibraryImport("user32.dll")] private static partial nint GetClipboardData(uint format);
+    [LibraryImport("user32.dll")] private static partial uint EnumClipboardFormats(uint format);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsClipboardFormatAvailable(uint format);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial uint RegisterClipboardFormatW(string name);
     [LibraryImport("kernel32.dll")] private static partial nint GlobalAlloc(uint flags, nuint bytes);
@@ -48,8 +49,8 @@ internal static partial class ImageClipboard
 
     public static void Copy(nint hwnd, RGBABuffer image, IImageCodec codec)
     {
-        var png = codec.Encode([new DecodedFrame(image, new ImageProperties())], "public.png");
-        var dib = Dib(image);
+        var png = Png(image, codec);
+        var dib = ClipboardImage.EncodeDib(image);
         if (!Open(hwnd)) return;
         try
         {
@@ -94,41 +95,72 @@ internal static partial class ImageClipboard
     /// <summary>The clipboard picture as pixels plus PNG bytes for the image annotation, or null.</summary>
     public static (RGBABuffer Image, byte[] Png)? Paste(nint hwnd, IImageCodec codec)
     {
-        byte[]? png = null, dib = null;
-        string[] files = [];
+        uint[] order;
         if (!Open(hwnd)) return null;
         try
         {
-            if (IsClipboardFormatAvailable(s_png)) png = Get(s_png);
-            if (png is null && IsClipboardFormatAvailable(CF_DIBV5)) dib = Get(CF_DIBV5);
-            if (png is null && dib is null && IsClipboardFormatAvailable(CF_DIB)) dib = Get(CF_DIB);
-            if (png is null && dib is null && IsClipboardFormatAvailable(CF_HDROP)) files = DroppedFiles(GetClipboardData(CF_HDROP));
+            order = ClipboardImage.PasteOrder(Formats(), s_png);
         }
         finally
         {
             CloseClipboard();
         }
-        try
+        // The next format is read only when the previous one cannot be decoded.
+        foreach (var format in order)
         {
-            if (png is not null) return (codec.Decode(png).Frames[0].Image, png);
-            if (dib is not null && FromDib(dib) is { } img) return (img, codec.Encode([new DecodedFrame(img, new ImageProperties())], "public.png"));
-            foreach (var f in files)
+            if (format == CF_HDROP)
             {
-                try
-                {
-                    var data = File.ReadAllBytes(f);
-                    var frame = codec.Decode(data).Frames[0].Image;
-                    return (frame, codec.Encode([new DecodedFrame(frame, new ImageProperties())], "public.png"));
-                }
-                catch (Exception e) when (e is PreviewException or IOException or UnauthorizedAccessException)
-                {
-                }
+                foreach (var f in Read(hwnd, () => DroppedFiles(GetClipboardData(CF_HDROP))) ?? [])
+                    if (FromFile(f, codec) is { } fromFile) return fromFile;
+                continue;
+            }
+            if (Read(hwnd, () => Get(format)) is not { } data) continue;
+            try
+            {
+                if (format == s_png) return (codec.Decode(data).Frames[0].Image, data);
+                if (ClipboardImage.DecodeDib(data, codec) is { } img) return (img, Png(img, codec));
+            }
+            catch (Exception e) when (e is PreviewException or COMException)
+            {
+                // Damaged data from another application: try the next format.
             }
         }
-        catch (PreviewException)
-        {
-        }
         return null;
+    }
+
+    private static T? Read<T>(nint hwnd, Func<T?> read) where T : class
+    {
+        if (!Open(hwnd)) return null;
+        try
+        {
+            return read();
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    private static List<uint> Formats()
+    {
+        var list = new List<uint>();
+        for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f)) list.Add(f);
+        return list;
+    }
+
+    private static byte[] Png(RGBABuffer img, IImageCodec codec) => codec.Encode([new DecodedFrame(img, new ImageProperties())], "public.png");
+
+    private static (RGBABuffer Image, byte[] Png)? FromFile(string path, IImageCodec codec)
+    {
+        try
+        {
+            var frame = codec.Decode(File.ReadAllBytes(path)).Frames[0].Image;
+            return (frame, Png(frame, codec));
+        }
+        catch (Exception e) when (e is PreviewException or COMException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string[] DroppedFiles(nint drop)
@@ -144,73 +176,5 @@ internal static partial class ImageClipboard
             list.Add(new string(buf, 0, (int)len));
         }
         return [.. list];
-    }
-
-    /// <summary>BITMAPINFOHEADER + bottom-up 32-bit BGRA rows, composited on white, alpha 255.</summary>
-    private static byte[] Dib(RGBABuffer img)
-    {
-        int w = img.Width, h = img.Height;
-        var data = new byte[40 + w * h * 4];
-        var s = data.AsSpan();
-        BinaryPrimitives.WriteInt32LittleEndian(s, 40);
-        BinaryPrimitives.WriteInt32LittleEndian(s[4..], w);
-        BinaryPrimitives.WriteInt32LittleEndian(s[8..], h);
-        BinaryPrimitives.WriteInt16LittleEndian(s[12..], 1);
-        BinaryPrimitives.WriteInt16LittleEndian(s[14..], 32);
-        BinaryPrimitives.WriteInt32LittleEndian(s[20..], w * h * 4);
-        BinaryPrimitives.WriteInt32LittleEndian(s[24..], 2835);   // 72 dpi
-        BinaryPrimitives.WriteInt32LittleEndian(s[28..], 2835);
-        var px = img.Pixels;
-        for (int row = 0; row < h; row++)
-        {
-            int src = (h - 1 - row) * w * 4, dst = 40 + row * w * 4;
-            for (int x = 0; x < w; x++, src += 4, dst += 4)
-            {
-                int a = px[src + 3];
-                data[dst] = (byte)((px[src + 2] * a + 255 * (255 - a) + 127) / 255);
-                data[dst + 1] = (byte)((px[src + 1] * a + 255 * (255 - a) + 127) / 255);
-                data[dst + 2] = (byte)((px[src] * a + 255 * (255 - a) + 127) / 255);
-                data[dst + 3] = 255;
-            }
-        }
-        return data;
-    }
-
-    /// <summary>Uncompressed 24/32-bit DIB (BI_RGB or BI_BITFIELDS with the usual masks) → pixels.</summary>
-    private static RGBABuffer? FromDib(byte[] d)
-    {
-        if (d.Length < 40) return null;
-        var s = d.AsSpan();
-        int headerSize = BinaryPrimitives.ReadInt32LittleEndian(s);
-        int w = BinaryPrimitives.ReadInt32LittleEndian(s[4..]);
-        int hRaw = BinaryPrimitives.ReadInt32LittleEndian(s[8..]);
-        int bpp = BinaryPrimitives.ReadInt16LittleEndian(s[14..]);
-        int compression = BinaryPrimitives.ReadInt32LittleEndian(s[16..]);
-        if (w <= 0 || hRaw == 0 || (bpp != 24 && bpp != 32) || (compression != 0 && compression != 3)) return null;
-        int h = Math.Abs(hRaw);
-        bool topDown = hRaw < 0;
-        int offset = headerSize + (compression == 3 && headerSize == 40 ? 12 : 0);
-        int stride = (w * bpp / 8 + 3) & ~3;
-        if (d.Length < offset + stride * h) return null;
-        var img = new RGBABuffer(w, h);
-        var px = img.Pixels;
-        bool anyAlpha = false;
-        for (int row = 0; row < h; row++)
-        {
-            int srcRow = offset + (topDown ? row : h - 1 - row) * stride;
-            for (int x = 0; x < w; x++)
-            {
-                int si = srcRow + x * (bpp / 8), di = (row * w + x) * 4;
-                px[di] = d[si + 2];
-                px[di + 1] = d[si + 1];
-                px[di + 2] = d[si];
-                px[di + 3] = bpp == 32 ? d[si + 3] : (byte)255;
-                if (bpp == 32 && d[si + 3] != 0) anyAlpha = true;
-            }
-        }
-        // 32-bit BI_RGB usually leaves the fourth byte at zero: treat such pictures as opaque.
-        if (bpp == 32 && !anyAlpha)
-            for (int i = 3; i < px.Length; i += 4) px[i] = 255;
-        return img;
     }
 }

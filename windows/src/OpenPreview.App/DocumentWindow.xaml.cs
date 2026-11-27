@@ -76,7 +76,12 @@ public sealed partial class DocumentWindow : Window
         Tools.Changed += OnToolChange;
         AppWindow.Closing += OnClosing;
         Activated += (_, _) => RefreshCommands();
-        Closed += (_, _) => All.Remove(this);
+        var clipboard = new ClipboardWatcher(Hwnd, RefreshCommands);
+        Closed += (_, _) =>
+        {
+            clipboard.Dispose();
+            All.Remove(this);
+        };
         All.Add(this);
         if (document is not null) ShowDocument(document);
         else ShowEmpty();

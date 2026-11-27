@@ -42,7 +42,9 @@ internal static class ShareService
     private static string WriteTemporaryCopy(ImageDocument doc)
     {
         var type = doc.WritableTypes(SaveOperation.Save)[0];
-        var dir = Path.Combine(Path.GetTempPath(), "OpenPreview", "Share", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "OpenPreview", "Share");
+        DeleteOldCopies(root);
+        var dir = Path.Combine(root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var ext = type switch
         {
@@ -52,5 +54,26 @@ internal static class ShareService
         var path = Path.Combine(dir, Path.GetFileNameWithoutExtension(doc.DisplayName) + ext);
         File.WriteAllBytes(path, doc.Data(type));
         return path;
+    }
+
+    /// <summary>
+    /// Removes copies from earlier shares. A copy is kept for a day because the share target may still read the file
+    /// after the sheet closes (inferred; Windows gives no signal when a target is done with it).
+    /// </summary>
+    private static void DeleteOldCopies(string root)
+    {
+        if (!Directory.Exists(root)) return;
+        var limit = DateTime.UtcNow.AddDays(-1);
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) < limit) Directory.Delete(dir, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // In use or protected: try again on a later share.
+            }
+        }
     }
 }
