@@ -1,0 +1,11 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Injected into the MuPDF projects by build.ps1. Each static library is linked into openpreview_mupdf.dll on its
+    own, so the librarian must not merge referenced libraries (that would require Tesseract and Leptonica).
+  -->
+  <ItemDefinitionGroup>
+    <ProjectReference>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemDefinitionGroup>
+</Project>

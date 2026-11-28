@@ -9,6 +9,7 @@ using OpenPreview.Editing;
 using OpenPreview.Rendering;
 using OpenPreview.Services;
 using OpenPreview.Views;
+using OpenPreview.Pdf;
 using PreviewCore;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -273,8 +274,7 @@ public sealed partial class DocumentWindow : Window
         Add(new() { Id = "assignProfile", Text = "Assign Profile…", Execute = () => _ = AssignProfileAsync(), CanExecute = () => HasDoc });
         Add(new() { Id = "showLocationInfo", Text = "Show Location Info", Execute = () => _ = ShowLocationAsync(), CanExecute = () => HasDoc });
         Add(new() { Id = "exportDocument", Text = "Export As…", Execute = () => _ = ExportAsync(), CanExecute = () => HasDoc });
-        // Writing PDF needs the PDF engine (M5).
-        Add(new() { Id = "exportAsPDF", Text = "Export as PDF…", Execute = () => { }, CanExecute = () => false });
+        Add(new() { Id = "exportAsPDF", Text = "Export as PDF…", Execute = () => _ = ExportAsPdfAsync(), CanExecute = () => HasDoc });
         Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
 
         AddTool("selectRectangularSelectionTool", "Rectangular Selection", Tool.RectangularSelection, ensureBar: false);
@@ -594,9 +594,27 @@ public sealed partial class DocumentWindow : Window
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
         var file = await picker.PickSaveFileAsync();
         if (file is null) return;
+        await ExportTo(doc, file.Path, options.Type, options.Quality);
+    }
+
+    /// <summary>File › Export as PDF…: straight to the save dialog (one page per image).</summary>
+    private async Task ExportAsPdfAsync()
+    {
+        if (Document is not { } doc) return;
+        Editor?.EndTextEditing();
+        var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(doc.DisplayName) };
+        picker.FileTypeChoices.Add("PDF", [".pdf"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
+        var file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+        await ExportTo(doc, file.Path, PdfExportCodec.PdfType, null);
+    }
+
+    private async Task ExportTo(ImageDocument doc, string path, string type, double? quality)
+    {
         try
         {
-            doc.Export(file.Path, options.Type, options.Quality);
+            doc.Export(path, type, quality);
         }
         catch (Exception e) when (e is PreviewException or IOException or UnauthorizedAccessException)
         {
@@ -631,7 +649,7 @@ public sealed partial class DocumentWindow : Window
         ImageDocument doc;
         try
         {
-            doc = await Task.Run(() => ImageDocument.Open(path, Imaging.WicImageCodec.Shared));
+            doc = await Task.Run(() => ImageDocument.Open(path, App.Codec));
         }
         catch (Exception e) when (e is PreviewException or IOException or UnauthorizedAccessException)
         {
@@ -681,7 +699,7 @@ public sealed partial class DocumentWindow : Window
     private static readonly Dictionary<string, string[]> s_extensions = new()
     {
         ["public.heic"] = [".heic"], ["public.jpeg"] = [".jpg", ".jpeg"], ["public.png"] = [".png"], ["public.tiff"] = [".tiff", ".tif"],
-        ["com.compuserve.gif"] = [".gif"], ["com.microsoft.bmp"] = [".bmp"],
+        ["com.compuserve.gif"] = [".gif"], ["com.microsoft.bmp"] = [".bmp"], [PdfExportCodec.PdfType] = [".pdf"],
     };
 
     private async Task<bool> SaveAsAsync()

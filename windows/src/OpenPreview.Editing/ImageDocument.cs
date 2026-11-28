@@ -140,8 +140,6 @@ public sealed class ImageDocument
 
     public byte[] Data(string typeName)
     {
-        // Preview writes PDF too; that needs the PDF engine (M5).
-        if (typeName == PdfType) throw new PreviewException(PreviewErrorKind.Unwritable, "PDF can't be written yet.");
         if (UnchangedPixelsData(typeName) is { } same) return same;
         double quality = _frames.FirstOrDefault()?.Properties.TryGetValue(QualityKey, out var q) == true && q is IConvertible c ? c.ToDouble(null) : 0.85;
         return Codec.Encode(_frames.Select(f => f.DecodedForExport(Codec, TextRasterizer)).ToList(), typeName, quality, _container);
@@ -201,7 +199,6 @@ public sealed class ImageDocument
     /// <summary>Writes to a new file in another format (File › Export); the document is unchanged.</summary>
     public void Export(string path, string typeName, double? quality)
     {
-        if (typeName == PdfType) throw new PreviewException(PreviewErrorKind.Unwritable, "PDF can't be written yet.");
         WriteAtomically(path, Codec.Encode(_frames.Select(f => f.DecodedForExport(Codec, TextRasterizer)).ToList(), typeName, quality, _container));
     }
 

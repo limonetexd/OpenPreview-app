@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using OpenPreview.Editing;
 using OpenPreview.Imaging;
+using OpenPreview.Pdf;
 using PreviewCore;
 
 namespace OpenPreview;
@@ -14,6 +15,9 @@ public partial class App : Application
 
     public static Prefs Prefs { get; private set; } = null!;
     public static SignatureStore Signatures { get; private set; } = null!;
+
+    /// <summary>Codec of image documents: WIC, plus PDF export through MuPDF.</summary>
+    public static IImageCodec Codec { get; } = new PdfExportCodec(WicImageCodec.Shared);
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {

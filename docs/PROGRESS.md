@@ -8,7 +8,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M2 — Image codecs (WIC)
 - [x] M3 — Image window — checks for the user pending (signature pad, display scaling, touchpad)
 - [x] M4 — Panels — live mouse/keyboard click-through pending (the PC was locked; see the M4 log)
-- [ ] M5 — PDF engine (MuPDF)
+- [x] M5 — PDF engine (MuPDF) — checks for the user pending (see the M5 log)
 - [ ] M6 — PDF window
 - [ ] M7 — Sidebar, documents, grouping, menus
 - [ ] M8 — Spacebar preview (OpenPreview.Peek)
@@ -17,12 +17,9 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-1. The user runs the open checks in the M3 and M4 logs ("Checks for the user") and decides on Remove Background
-   (ONNX model or leave it hidden).
-2. M5: PDF engine (MuPDF wrapper in `OpenPreview.Pdf`), then Export as PDF and the PDF parts of the panels.
-   Blocked on a choice by the user: the PC has no C compiler (no Visual Studio), so MuPDF either needs Visual Studio
-   2022 Build Tools (C++ workload, several GB) to build the official source for x64 and ARM64, or a prebuilt MuPDF
-   package (download; which architectures it covers is not checked yet).
+1. M6: the PDF window (`docs/WINDOWS_PLAN.md`; read `PDFContent.swift` and `reference/compare/pdf-view.md`).
+2. Open user checks in the M3, M4 and M5 logs ("Checks for the user"), and the Remove Background decision (ONNX model
+   or leave it hidden).
 
 ## Decisions
 | Date | Decision | Why |
@@ -58,14 +55,21 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-27 | Show Location Info opens OpenStreetMap in the browser | Preview opens Maps; Windows has no maps app any more (inferred substitute). |
 | 2026-11-27 | Settings in the File menu (Ctrl+,), panes General and Images; PDF pane with M6 | Windows has no app menu. |
 | 2026-11-27 | Clipboard: Copy puts "PNG" (with alpha) and CF_DIB (32-bit, on white). Paste reads PNG, then the DIB variant the source placed first (CF_DIB or CF_DIBV5), then copied image files (CF_HDROP). DIB conversion lives in `OpenPreview.Imaging.ClipboardImage` (unit-tested) | PNG is what Preview puts on the pasteboard; CF_DIB is what most Windows apps read. A CF_DIBV5 synthesized by Windows can lose the alpha of the source's own CF_DIB, so the listed-first variant wins. |
+| 2026-11-29 | MuPDF 1.28.6, built from the official source with Visual Studio 2022 Build Tools; static libraries linked with a small C shim (`windows/native/shim/opdf.c`) into `openpreview_mupdf.dll` (static C runtime, no OCR or barcodes) | User's choice. MuPDF reports errors with longjmp, which must not cross into .NET; the static runtime avoids the VC++ redistributable. AGPL accepted (WINDOWS_PORT.md). |
+| 2026-11-29 | One MuPDF thread; documents are read fully into memory; coordinates are PDF user space as in PDFKit; annotations are addressed by object number | An fz_context is not thread-safe; the file can be replaced while open; ported code stays 1:1. |
+| 2026-11-29 | Every save writes a copy and applies redactions to it; the open document keeps content and marks | PDFKit's writer does this on every save in the macOS port (the plan said "on close and on export"). Marks stay reversible until the document closes. |
+| 2026-11-29 | Saving keeps a file's existing encryption unchanged | The macOS port re-encrypts with the typed password as both user and owner password; keeping the original loses nothing. |
+| 2026-11-29 | Undo of pages and annotations is app-level: removed objects stay in memory and are put back; no MuPDF journal | Mirrors `PDFContainer`'s undo methods. |
+| 2026-11-29 | PDF export of images is `OpenPreview.Pdf.PdfExportCodec`, wrapping the WIC codec; pixels are stored losslessly | ImageIO writes PDF on macOS, WIC cannot. Photo PDFs may be larger than Preview's (not compared). |
 
-## Toolchain (checked 2026-11-23)
+## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
 |---|---|
 | .NET SDK | 10.0.404 (installed with `winget install Microsoft.DotNet.SDK.10`). Runtimes 8.0.x and 10.0.15 present |
 | Windows App SDK | NuGet `Microsoft.WindowsAppSDK` 2.7.0, `Microsoft.Windows.SDK.BuildTools` 10.0.28000.2957 |
 | Win2D | NuGet `Microsoft.Graphics.Win2D` 1.4.0 (M3) |
-| Visual Studio / Windows SDK | Not installed, not needed so far (projections and build tools come from NuGet) |
+| Visual Studio | 2022 Build Tools 17.14 (winget `Microsoft.VisualStudio.2022.BuildTools`: C++ workload + ARM64 tools): MSVC 14.44, Windows SDK 10.0.26100 |
+| MuPDF | 1.28.6 source, downloaded by `native\build.ps1` (SHA-256 checked) into `windows/native/build/` (git-ignored) |
 | Developer Mode | Off. Needed later only to register the MSIX in M9/M10 — the user must switch it on |
 | Git | 2.56 |
 | Machine | Windows 11 Pro 10.0.26300, x64 |
@@ -73,6 +77,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 ## How to build, test and run
 ```powershell
 cd windows
+powershell -ExecutionPolicy Bypass -File native\build.ps1 -Arch x64,ARM64  # once, and after changing native\shim
 dotnet build OpenPreview.sln
 dotnet test OpenPreview.sln
 .\src\OpenPreview.App\bin\x64\Debug\net10.0-windows10.0.22621.0\OpenPreview.exe
@@ -91,7 +96,8 @@ Mica panels come out black). Each action line also gives its time and the time o
 |---|---|
 | `windows/OpenPreview.sln` | Solution |
 | `windows/src/PreviewCore` | Ported algorithms (net10.0, no UI) |
-| `windows/src/OpenPreview.Pdf` | MuPDF wrapper (M5), empty |
+| `windows/src/OpenPreview.Pdf` | MuPDF wrapper: `PdfDocument` (pages, text, search, annotations, save, redaction), `PdfTools`, `PdfExportCodec` |
+| `windows/native` | `build.ps1` (MuPDF + shim into `build/out/<arch>/openpreview_mupdf.dll`), `shim/opdf.c`, MSBuild targets that copy the DLL |
 | `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons; panels `PanelWindow`, `AdjustColorPanel`, `InspectorPanel`, `SettingsWindow`, `PanelDialogs` for Adjust Size, Assign Profile, Export), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
 | `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8), empty WinExe |
@@ -100,6 +106,7 @@ Mica panels come out black). Each action line also gives its time and the time o
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
 | `windows/tests/OpenPreview.Imaging.Tests` | Codec tests (WIC, needs Windows) |
 | `windows/tests/OpenPreview.Editing.Tests` | Editor tests (document tests use the WIC codec, so Windows TFM) |
+| `windows/tests/OpenPreview.Pdf.Tests` | PDF engine tests (need the native DLL) |
 | `windows/tests/Fixtures` | Copy of `macos/Tests/Fixtures` (same SHA-256), read-only attribute set. Tests copy before writing |
 
 ## Milestone log
@@ -296,6 +303,42 @@ ColorSync renders them was not observed); keyword undo names on rename-to-empty 
 file sizes in Windows units (1024, three digits, as Explorer) and dates in the short date + time format of the user's
 locale; OpenStreetMap for Show Location Info; the histogram's Tab leaving after the last knob (Preview cycles).
 
+### M5 — PDF engine (done 2026-11-29)
+`OpenPreview.Pdf` wraps MuPDF 1.28.6: open from memory (passwords, permissions), render pages and tiles, text and
+character boxes, case- and diacritic-insensitive search, outline, links, /Info, annotations (read, add, change, delete,
+restore: highlight, underline, strike through, square, circle, line/arrow, ink, free text, note, redaction), page
+operations (remove/restore, move, rotate, insert blank, image, or pages of another PDF with their annotations), save with
+encryption and redaction. The app now writes PDF from images: Export as PDF…, and PDF in Export As… and Save As….
+
+Verified on the PC:
+- `native\build.ps1 -Arch x64,ARM64`: both DLLs built (about 40 MB each; machine types checked with dumpbin; the x64 one
+  needs only ADVAPI32 and KERNEL32).
+- `dotnet test OpenPreview.sln`: PreviewCore.Tests 89, OpenPreview.Imaging.Tests 62, OpenPreview.Editing.Tests 149,
+  OpenPreview.Pdf.Tests 41 passed; 0 failed, 0 skipped (PDF tests also 5 runs in a row). Build x64 0 warnings, 0 errors;
+  app for ARM64 0 warnings (built, not run).
+- PDF tests: ports of `testImagesToPDFUsesDPI` and `testRedactionRemovesOnlyCoveredText`; search counts on `sample.pdf`
+  (counted separately from its content streams); annotation, page and encryption round-trips. This time they were written
+  after the wrapper, not before it.
+- Real app (snapshot harness): exported the 3-frame TIFF to PDF (3 pages of 400 × 300 pt, colours match the frames); the
+  Export dialog offers PDF, without a quality slider.
+- By eye: a page with every annotation kind, rendered before and after saving (redaction black on screen, grey with a
+  cross in the saved file).
+
+Checks for the user:
+- File › Export as PDF…: save through the Windows dialog and open the result in Edge or Acrobat.
+- On the Mac, search `sample.pdf` for "fox" in Preview: 120 matches mean it finds text hidden by clipping (as this port
+  does); 116 mean it does not.
+- On the Mac, redact with a box that only grazes the next line, and one that partly covers a drawing or a picture; save
+  and note what Preview removed.
+
+Inferred (marked in the code or only here):
+- Redaction (MuPDF `pdf_redact_page`): every character whose box (font ascender to descender, shrunk 10 %) overlaps a
+  mark is removed, so a box grazing the next line removes that line's characters too; covered image pixels become white;
+  a drawing is removed only when fully inside a mark (a partly covered one stays in the file, hidden under the mark);
+  annotations, links and form fields touching a mark are removed.
+- Search includes text hidden by a clipping path. New protection is AES-256. Free text is limited to Helvetica, Times and
+  Courier (MuPDF writes appearances for the standard fonts).
+
 ## Known problems / open items
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
   re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
@@ -319,7 +362,9 @@ locale; OpenStreetMap for Show Location Info; the histogram's Tab leaving after 
 - Colour filters run on the CPU with a float copy of the image (16 bytes per pixel: ~860 MB for a 54 MP photo) for the
   full-resolution result (background display, save, export). The live preview uses a reduced copy (M4). Vectorising or
   working in strips would cut time and memory; not measured beyond the 54 MP run in the M4 log.
-- Disabled until M5: Export as PDF…. Until M6: the PDF pane of Settings, PDF tabs of the Inspector. Until M7: sidebar
+- PDF: a page is parsed again for every tile (cache display lists in M6); inserted pages lose form field data and
+  links that jump inside their source; form fields are not exposed yet (M6).
+- Until M6: opening PDF files, the PDF pane of Settings, PDF tabs of the Inspector. Until M7: sidebar
   and page items of the View menu, autosave/versions, Go menu.
 - Assign Profile lists the macOS port's fixed set of colour spaces, not the profiles installed on the PC.
 - Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).

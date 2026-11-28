@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    Copies openpreview_mupdf.dll (built by build.ps1) next to programs that use OpenPreview.Pdf. Import it from the
+    projects that produce something runnable (the app and the PDF tests).
+  -->
+  <PropertyGroup>
+    <MuPdfArch Condition="'$(RuntimeIdentifier)' == 'win-arm64' or '$(Platform)' == 'ARM64'">arm64</MuPdfArch>
+    <MuPdfArch Condition="'$(MuPdfArch)' == ''">x64</MuPdfArch>
+    <MuPdfOut>$(MSBuildThisFileDirectory)build\out\$(MuPdfArch)\</MuPdfOut>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MuPdfOut)openpreview_mupdf.dll" Link="openpreview_mupdf.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(MuPdfOut)openpreview_mupdf.LICENSE.txt" Link="openpreview_mupdf.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="CheckMuPdfBuilt" BeforeTargets="CoreCompile" Condition="!Exists('$(MuPdfOut)openpreview_mupdf.dll')">
+    <Error Text="MuPDF is not built for $(MuPdfArch). From the windows folder run: powershell -ExecutionPolicy Bypass -File native\build.ps1 -Arch $(MuPdfArch)" />
+  </Target>
+</Project>

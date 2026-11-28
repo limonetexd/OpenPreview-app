@@ -1,13 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- MuPDF wrapper (milestone M5). Empty for now. -->
+  <!--
+    MuPDF wrapper (milestone M5). The native openpreview_mupdf.dll is built by native\build.ps1; programs that use
+    this library import native\openpreview-mupdf.targets to copy it next to themselves.
+  -->
   <PropertyGroup>
     <TargetFramework>$(OpenPreviewTfm)</TargetFramework>
     <RootNamespace>OpenPreview.Pdf</RootNamespace>
+    <!-- LibraryImport with pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenPreview.Pdf.Tests" />
   </ItemGroup>
 
 </Project>
