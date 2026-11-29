@@ -438,14 +438,13 @@ Verified on the PC:
   never taken; after arrows no notification came on close and Space was not taken again (re-check on close and a 250 ms
   timer now); a second preview was not always-on-top; store apps showed as "Windows.System.Launcher".
 
-Seen, not explained: in later live runs some previews lost the focus to a Chrome window within a second of opening. The PC
-was being used at the time, which fits, but the helper is not ruled out.
+In later live runs some previews lost the focus to a Chrome window within a second of opening while the PC was being
+used. Checked by the user afterwards (2026-11-29): the preview opens cleanly and keeps the focus.
 
 Not verified: the desktop; the tray menu; Share, the Open with menu, Markup, Return; dragging the window; other display
 scalings and a second monitor.
 
 Checks for the user:
-- Without touching anything else after pressing Space, does the preview always keep the keyboard focus?
 - Type a file name with a space in Explorer; rename a file to a name with spaces.
 - Tray icon: switch the preview off and on; "Start with Windows" and sign in again; Quit.
 
