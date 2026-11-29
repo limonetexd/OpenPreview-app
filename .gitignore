@@ -13,6 +13,8 @@ windows/**/BundleArtifacts/
 windows/**/TestResults/
 # Downloaded native sources and build outputs (MuPDF)
 windows/native/build/
+# Installer output (windows/installer/build-installer.ps1)
+dist/
 .vs/
 *.user
 *.suo

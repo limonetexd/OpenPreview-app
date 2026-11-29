@@ -426,4 +426,13 @@ public class PeekSettingsTests
         Assert.Equal(@"C:\p\OpenPreview.exe", AppLocator.Find(@"C:\p\", p => p == @"C:\p\OpenPreview.exe"));
         Assert.Null(AppLocator.Find(@"C:\p\", _ => false));
     }
+
+    [Fact]
+    public void FindsTheInstalledAppAboveTheHelpersFolder()
+    {
+        var installed = @"C:\i\OpenPreview.exe";
+        Assert.Equal(installed, AppLocator.Find(@"C:\i\Peek\", p => p == installed));
+        // Only from a folder named Peek: any other parent could hold an unrelated program of the same name.
+        Assert.Null(AppLocator.Find(@"C:\i\other\", p => p == installed));
+    }
 }

@@ -341,6 +341,11 @@ internal sealed class Watcher : IHotkeyHost
         return Native.DefWindowProc(hwnd, message, wParam, lParam);
     }
 
+    // The icon compiled into this exe (the .NET SDK gives it the id 32512) at the notification area's size:
+    // IMAGE_ICON, SM_CXSMICON, SM_CYSMICON.
+    private static readonly nint s_trayIcon = Native.LoadImage(Native.GetModuleHandle(null), 32512, 1,
+        Native.GetSystemMetrics(49), Native.GetSystemMetrics(50), 0);
+
     private void Tray(uint operation)
     {
         var data = new Native.NOTIFYICONDATA
@@ -350,7 +355,7 @@ internal sealed class Watcher : IHotkeyHost
             uID = 1,
             uFlags = 0x1 | 0x2 | 0x4,                            // message, icon, tip
             uCallbackMessage = TrayMessage,
-            hIcon = Native.LoadIcon(0, 32512),                   // the stock application icon until M10
+            hIcon = s_trayIcon != 0 ? s_trayIcon : Native.LoadIcon(0, 32512),   // else the stock application icon
             szTip = "OpenPreview spacebar preview",
             szInfo = "",
             szInfoTitle = "",

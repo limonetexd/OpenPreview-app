@@ -13,6 +13,7 @@
     <RootNamespace>OpenPreview.Peek</RootNamespace>
     <AssemblyName>OpenPreview.Peek</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\OpenPreview.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>

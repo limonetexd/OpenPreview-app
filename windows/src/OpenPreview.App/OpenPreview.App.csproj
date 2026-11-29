@@ -2,7 +2,7 @@
 
   <!--
     WinUI 3 viewer/editor. Development builds run unpackaged with the Windows App SDK copied next to the exe
-    (no runtime install, no Developer Mode). MSIX packaging is switched on in M9/M10.
+    (no runtime install, no Developer Mode). The installer (windows\installer) publishes it the same way, without MSIX.
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,6 +12,7 @@
     <RootNamespace>OpenPreview</RootNamespace>
     <AssemblyName>OpenPreview</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\OpenPreview.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
@@ -34,6 +35,11 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
     <!-- Direct2D canvas for the image window (plan M3: "Win2D CanvasControl is fine"). -->
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+  </ItemGroup>
+
+  <!-- The window sets it at run time (AppWindow.SetIcon). -->
+  <ItemGroup>
+    <Content Include="..\..\assets\OpenPreview.ico" Link="OpenPreview.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- openpreview_mupdf.dll next to the app (native\build.ps1 builds it). -->

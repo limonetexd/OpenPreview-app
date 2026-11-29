@@ -149,6 +149,10 @@ internal static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern nint SendMessageTimeout(nint hwnd, uint message, nint w, nint l, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint LoadIcon(nint instance, nint name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint LoadImage(nint instance, nint name, uint type, int width, int height, uint load);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern nint GetModuleHandle(string? name);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATA data);
     [DllImport("user32.dll")] public static extern nint CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool AppendMenu(nint menu, uint flags, nint id, string? text);

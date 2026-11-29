@@ -12,13 +12,13 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M6 — PDF window — live mouse/keyboard checks for the user pending (see the M6 log)
 - [x] M7 — Sidebar, documents, grouping, menus — live mouse/keyboard checks for the user pending (see the M7 log)
 - [x] M8 — Spacebar preview (OpenPreview.Peek) — checks for the user pending (see the M8 log)
-- [ ] M9 — Explorer integration
-- [ ] M10 — Packaging
+- [-] M9 — Explorer integration — skipped at the user's request (2026-11-29, see Decisions)
+- [x] M10 — Packaging — per-user installer; checks for the user pending (see the M10 log)
 - [ ] M11 — Parity pass
 
 ## Next step
-1. M9: Explorer preview handler and thumbnail provider (`docs/WINDOWS_PLAN.md`).
-2. Open user checks in the M3–M8 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
+1. M11: parity pass (`docs/WINDOWS_PLAN.md`).
+2. Open user checks in the M3–M10 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
    hidden).
 
 ## Decisions
@@ -69,6 +69,8 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | "File list has focus" = DirectUIHWND or SysListView32 directly in SHELLDLL_DefView, no caret, no menu (observed on 26300); UI Automation is checked again at the press | Cheaper and stricter than UIA alone; unknown focus means the key is not taken. |
 | 2026-11-29 | Type-to-select: while the file list has focus, raw input (not a hook) records only the time of the last character key; a Space within 1 s goes to Explorer | RegisterHotKey alone would eat the space in "my file". Goes beyond the plan's design: the user can ask to drop it. |
 | 2026-11-29 | No open or close animation: the preview window is cloaked until drawn and disappears on close | Resizing the WinUI window every frame showed black areas (the user's recording); the user allowed removing it. |
+| 2026-11-29 | No own preview handler or thumbnail provider (M9 skipped, user's decision); the installer brings PowerToys and the HEIF/HEVC extensions instead | On this PC PowerToys already gives PDF preview and thumbnails and Windows gives HEIC thumbnails. Our HEIC decoding is the same Windows codec, so M9 would add nothing without it. |
+| 2026-11-29 | Packaging is a per-user installer in PowerShell (`windows/installer`), not an MSIX | An MSIX needs a certificate trusted machine-wide (administrator) or Developer Mode; this needs neither, and the helper's Run entry and the file associations work as they are. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -78,7 +80,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | Win2D | NuGet `Microsoft.Graphics.Win2D` 1.4.0 (M3) |
 | Visual Studio | 2022 Build Tools 17.14 (winget `Microsoft.VisualStudio.2022.BuildTools`: C++ workload + ARM64 tools): MSVC 14.44, Windows SDK 10.0.26100 |
 | MuPDF | 1.28.6 source, downloaded by `native\build.ps1` (SHA-256 checked) into `windows/native/build/` (git-ignored) |
-| Developer Mode | Off. Needed later only to register the MSIX in M9/M10 — the user must switch it on |
+| Developer Mode | Off. Not needed: the installer is not an MSIX |
 | Git | 2.56 |
 | Machine | Windows 11 Pro 10.0.26300, x64 |
 
@@ -91,6 +93,8 @@ dotnet test OpenPreview.sln
 .\src\OpenPreview.App\bin\x64\Debug\net10.0-windows10.0.22621.0\OpenPreview.exe
 ```
 ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM64`.
+Installer: `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Deps <folder with the HEIF/HEVC
+packages>` writes `dist\OpenPreview-Setup` (git-ignored); double-click its `Setup.cmd`. Quit the development helper first.
 Spacebar helper: `.\src\OpenPreview.Peek\bin\x64\Debug\net10.0-windows10.0.22621.0\OpenPreview.Peek.exe` (tray icon);
 `--quit` ends it, `--log <file>` records its decisions, `--snapshot <dir> <file>... [--do key:Right] [--do cmd:ZoomIn]`
 shows the preview window for files without Explorer and captures it.
@@ -114,7 +118,9 @@ PDF actions (coordinates in page points, origin bottom-left): `pdfdrag`, `pdfcli
 | `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons; panels `PanelWindow`, `AdjustColorPanel`, `InspectorPanel`, `SettingsWindow`, `PanelDialogs` for Adjust Size, Assign Profile, Export), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
 | `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8): `Host/` (watcher, hotkey, tray), `Shell/` (Explorer selection, UIA, Open with, preview handlers), `Views/` (preview window and content views) |
-| `windows/src/OpenPreview.ShellExt` | Preview handler + thumbnail provider (M9), empty |
+| `windows/src/OpenPreview.ShellExt` | Empty (M9 skipped) |
+| `windows/installer` | `build-installer.ps1`, `Setup.cmd`, `install.ps1`, `uninstall.ps1`, `common.ps1` |
+| `windows/assets` | App icon and the script that draws it |
 | `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits, clipboard DIB conversion (`ClipboardImage`) |
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
 | `windows/tests/OpenPreview.Imaging.Tests` | Codec tests (WIC, needs Windows) |
@@ -457,6 +463,38 @@ Inferred: arrows with one file selected browse the folder and move Explorer's se
 rotating does not change the file; Space plays/pauses media (spec table); window sizes; the window floats above others;
 PDF fits the width; text shows the first 256 KB; HTML and SVG show their source; 1 s type-to-select window.
 
+### M10 — Packaging (done 2026-11-29, checks for the user pending)
+`build-installer.ps1 [-Arch x64|ARM64] [-Deps <folder>]` publishes both programs self-contained into
+`dist\OpenPreview-Setup` (about 590 MB: each program carries its own .NET and Windows App SDK). `Setup.cmd` installs for
+the current user into `%LOCALAPPDATA%\Programs\OpenPreview` (helper in `Peek\`): "Open with" and Default apps entries for
+31 types, Start menu shortcuts, the helper started now and with Windows, an entry in Settings > Apps. Missing HEIF/HEVC
+extensions are installed from `deps\` (Microsoft signature checked) and missing PowerToys with winget; present ones are
+left alone. Default apps are not changed. Uninstall keeps `%LOCALAPPDATA%\OpenPreview` (settings, Revert copies) unless
+`-RemoveData`, and leaves the extensions and PowerToys. New original icon on the programs, the window and the tray.
+The extension packages are Microsoft's: they are not in git, and an installer containing them is not to be passed on.
+
+Verified on this PC (Windows 11, x64), where the extensions and PowerToys were already present:
+- `dotnet test`: 503 passed, 0 failed, 0 skipped.
+- Published programs, snapshot runs: JPEG, PDF and a HEIC written by the app open; the published helper finds the app.
+- `Setup.cmd`: files, registry, shortcuts, helper running from the install folder; `SHAssocEnumHandlers` offers
+  OpenPreview for .jpg .png .heic .pdf .webp.
+- Installed app opened a photo (responding, title, window icon) and closed cleanly. Installed helper: Space in Explorer
+  on a JPEG, a PDF and a text file opens a focused preview; Esc closes it and Explorer gets the focus back.
+- Uninstall by the registered command removes everything but the user data; with the folder held open it leaves the
+  empty folder; installing over an installation works.
+Found and fixed: with the folder held, uninstall failed and could not be run again; `--quit` right after the helper
+started did nothing (the scripts repeat it).
+
+Not verified: a PC without the extensions or PowerToys (those install steps have never run); the helper starting at
+sign-in; an ARM64 installer; the Open with menu, Settings > Apps, Start menu and tray icon looked at on screen.
+
+Checks for the user:
+- Sign out and in: Space still previews in Explorer.
+- Right-click a photo > Open with > OpenPreview.
+- Look at the tray icon and at OpenPreview in Settings > Apps.
+
+Not done: MSIX and WinGet manifest; reducing the size.
+
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
@@ -466,7 +504,7 @@ PDF fits the width; text shows the first 256 KB; HTML and SVG show their source;
 - Re-encoding drops XMP, maker notes and other unmodelled metadata (only the property dictionary is written).
 - CMYK without a profile is converted naively by WIC; PNG gAMA/cHRM ignored; APNG shows the first frame only.
 - WIC JPEG quality scale differs from ImageIO's, so the same slider value gives other file sizes.
-- MSIX packaging not exercised yet (see Decisions).
+- No MSIX package (see Decisions).
 - Colour cross-check against macOS renders pending (needs the Mac, see M1).
 - `RGBABuffer` is 8-bit sRGB: 16-bit and wide-gamut images lose precision/gamut. Assign Profile (M4) therefore converts
   the reinterpreted colours into sRGB: colours outside sRGB are clipped and the file is saved as untagged sRGB, where
@@ -486,4 +524,4 @@ PDF fits the width; text shows the first 256 KB; HTML and SVG show their source;
 - Assign Profile lists the macOS port's fixed set of colour spaces, not the profiles installed on the PC.
 - Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).
 - `Microsoft.WindowsAppSDK` 2.7 brings `Microsoft.WindowsAppSDK.ML` and a 23.6 MB `onnxruntime.dll` into the output;
-  trim with component packages in M10.
+  could be trimmed with component packages (not done in M10).

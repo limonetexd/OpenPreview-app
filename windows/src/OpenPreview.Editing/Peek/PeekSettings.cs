@@ -37,14 +37,22 @@ public sealed class StartupRegistration(IRunKey key, string executable)
 
 public static class AppLocator
 {
-    /// <summary>OpenPreview.exe beside the helper (installed) or in the neighbouring project's output (development).</summary>
+    /// <summary>
+    /// OpenPreview.exe beside the helper, above its Peek folder (installed: the two programs have files of the same
+    /// name, such as App.xbf) or in the neighbouring project's output (development).
+    /// </summary>
     public static string? Find(string helperDirectory, Func<string, bool> exists)
     {
-        string[] candidates =
+        var folder = Path.TrimEndingDirectorySeparator(helperDirectory);
+        var above = Path.GetFileName(folder).Equals("Peek", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(folder)
+            : null;
+        string?[] candidates =
         [
             Path.Combine(helperDirectory, "OpenPreview.exe"),
+            above is null ? null : Path.Combine(above, "OpenPreview.exe"),
             Path.Combine(helperDirectory.Replace(@"\OpenPreview.Peek\", @"\OpenPreview.App\"), "OpenPreview.exe"),
         ];
-        return candidates.FirstOrDefault(exists);
+        return candidates.FirstOrDefault(p => p is not null && exists(p));
     }
 }

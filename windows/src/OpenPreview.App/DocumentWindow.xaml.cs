@@ -59,6 +59,7 @@ public sealed partial class DocumentWindow : Window
         _signatures = signatures;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "OpenPreview.ico"));   // taskbar and Alt+Tab
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         if (AppWindow.Presenter is OverlappedPresenter op)
         {
