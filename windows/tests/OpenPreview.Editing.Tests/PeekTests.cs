@@ -427,6 +427,23 @@ public class PeekSettingsTests
         Assert.Null(AppLocator.Find(@"C:\p\", _ => false));
     }
 
+    [Theory]
+    [InlineData(PreviewKind.Image, "Open with OpenPreview")]
+    [InlineData(PreviewKind.Pdf, "Open with OpenPreview")]
+    [InlineData(PreviewKind.Text, "Open with Notepad")]
+    public void ImagesAndPdfsOpenWithOpenPreview(PreviewKind kind, string label)
+    {
+        bool own = OpenButton.UsesOpenPreview(kind, @"C:\i\OpenPreview.exe");
+        Assert.Equal(label, OpenButton.Label(own, "Notepad"));
+    }
+
+    [Fact]
+    public void WithoutTheAppTheDefaultProgramOpensTheFile()
+    {
+        Assert.False(OpenButton.UsesOpenPreview(PreviewKind.Image, null));
+        Assert.Equal("Open", OpenButton.Label(false, null));
+    }
+
     [Fact]
     public void FindsTheInstalledAppAboveTheHelpersFolder()
     {

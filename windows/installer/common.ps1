@@ -60,4 +60,5 @@ function Stop-Helper([string]$helper) {
 function Update-ShellAssociations {
     Add-Type -Namespace OpenPreviewSetup -Name Shell -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, uint flags, System.IntPtr item1, System.IntPtr item2);'
     [OpenPreviewSetup.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)    # SHCNE_ASSOCCHANGED
+    & "$env:SystemRoot\System32\ie4uinit.exe" -show    # reloads cached icons: an upgrade may bring a new one
 }

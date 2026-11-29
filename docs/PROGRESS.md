@@ -495,6 +495,19 @@ Checks for the user:
 
 Not done: MSIX and WinGet manifest; reducing the size.
 
+Follow-up (2026-11-30, the user's requests):
+- Preview window: for images and PDFs the main button, Return and double-click say and do "Open with OpenPreview";
+  other types go to their default app, and the arrow menu still lists every app.
+- New icon, chosen by the user: Apple's continuous-corner squircle in blue, the white Windows logo and a glass loupe seen
+  from above that bends it (a first version with a beach and a standing loupe was turned down). `make-icon.ps1` computes
+  every pixel (no Apple artwork is copied); `-Theme white` gives the white version, then rebuild the installer. It
+  carries Microsoft's logo and recalls Preview's loupe: personal use only, replace it before distributing the app.
+- Default app: the M10 registration already allowed choosing OpenPreview; it now has its icon there, and a first install
+  opens Settings > Apps > Default apps > OpenPreview. Windows leaves the choice to the user; the installer changes none.
+Verified: 507 tests pass; snapshots of the published and installed helper show "Open with OpenPreview" (JPEG, PDF);
+installed over the previous version, both programs carry the new icon and the helper runs. Not verified on screen: the
+Default apps page and the icon in the Start menu, taskbar, tray and Explorer.
+
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must

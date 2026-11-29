@@ -35,6 +35,17 @@ public sealed class StartupRegistration(IRunKey key, string executable)
     }
 }
 
+/// <summary>The preview window's main button (also Return and double-click).</summary>
+public static class OpenButton
+{
+    // OpenPreview opens images and PDF documents itself, whatever the type's default app is; the rest goes to that app.
+    public static bool UsesOpenPreview(PreviewKind kind, string? appPath) =>
+        appPath is not null && kind is PreviewKind.Image or PreviewKind.Pdf;
+
+    public static string Label(bool openPreview, string? defaultApp) =>
+        openPreview ? "Open with OpenPreview" : defaultApp is null ? "Open" : $"Open with {defaultApp}";
+}
+
 public static class AppLocator
 {
     /// <summary>

@@ -3,12 +3,15 @@ Installs OpenPreview for the current user, from the folder build-installer.ps1 p
   -InstallDir <folder>   default %LOCALAPPDATA%\Programs\OpenPreview
   -NoStartup             don't start the spacebar preview with Windows
   -NoDependencies        don't install the codec extensions or PowerToys
-Default apps are not changed: OpenPreview is offered under "Open with".
+  -NoDefaultsPage        don't open the Windows page for choosing default apps after a first install
+Default apps are not changed (Windows leaves that to the user): OpenPreview is offered under "Open with" and in
+Settings > Apps > Default apps.
 #>
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\OpenPreview'),
     [switch]$NoStartup,
-    [switch]$NoDependencies
+    [switch]$NoDependencies,
+    [switch]$NoDefaultsPage
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -77,6 +80,7 @@ Set-UserValue $ApplicationKey 'FriendlyAppName' 'OpenPreview'
 Set-UserValue "$ApplicationKey\shell\open\command" '' $open
 Set-UserValue $CapabilitiesKey 'ApplicationName' 'OpenPreview'
 Set-UserValue $CapabilitiesKey 'ApplicationDescription' 'Views and edits images and PDF documents.'
+Set-UserValue $CapabilitiesKey 'ApplicationIcon' "`"$exe`",0"
 foreach ($extension in $Extensions) {
     $progId = Get-ProgId $extension
     Set-UserValue "Software\Classes\.$extension\OpenWithProgids" $progId ''
@@ -130,4 +134,6 @@ if ($startup -or $helperWasRunning) { Start-Process -FilePath $helper -ArgumentL
 
 Write-Host ''
 Write-Host 'Done. Press Space on a file in File Explorer to preview it; "Open with" offers OpenPreview for images and PDFs.'
-Write-Host 'To remove it: Settings > Apps > OpenPreview.'
+Write-Host 'To open files with it by default: Settings > Apps > Default apps > OpenPreview, and choose it for each type.'
+Write-Host 'To remove it: Settings > Apps > Installed apps > OpenPreview.'
+if (-not $upgrade -and -not $NoDefaultsPage) { Start-Process 'ms-settings:defaultapps?registeredAppUser=OpenPreview' }

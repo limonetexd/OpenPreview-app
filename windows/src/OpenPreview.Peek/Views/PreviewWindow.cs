@@ -369,12 +369,13 @@ internal sealed class PreviewWindow
 
     private void UpdateToolbar()
     {
-        var app = _kind == PreviewKind.Folder ? null : ShellFiles.DefaultAppName(_list.Current);
-        var label = app is null ? "Open" : $"Open with {app}";
+        bool own = OpenButton.UsesOpenPreview(_kind, _appPath);
+        var label = OpenButton.Label(own,
+            own || _kind == PreviewKind.Folder ? null : ShellFiles.DefaultAppName(_list.Current));
         _openWith.Content = new TextBlock { Text = label, MaxWidth = 170, TextTrimming = TextTrimming.CharacterEllipsis };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_openWith, label);
         _rotate.Visibility = Shown(_content?.CanRotate == true);
-        _markup.Visibility = Shown(_appPath is not null && _kind is PreviewKind.Image or PreviewKind.Pdf);
+        _markup.Visibility = Shown(own);
         _sheetButton.Visibility = Shown(_list.HasIndexSheet);
         static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -418,7 +419,8 @@ internal sealed class PreviewWindow
                 if (_sheet.Visibility == Visibility.Visible) ShowFromSheet(Math.Max(0, _sheet.SelectedIndex));
                 else
                 {
-                    ShellFiles.Open(_list.Current);
+                    if (OpenButton.UsesOpenPreview(_kind, _appPath)) StartOpenPreview();
+                    else ShellFiles.Open(_list.Current);
                     Close();
                 }
                 break;
@@ -578,10 +580,15 @@ internal sealed class PreviewWindow
     private void Markup()
     {
         if (_appPath is null) return;
-        var start = new ProcessStartInfo(_appPath);
+        StartOpenPreview();
+        Close();
+    }
+
+    private void StartOpenPreview()
+    {
+        var start = new ProcessStartInfo(_appPath!);
         start.ArgumentList.Add(_list.Current);
         ShellFiles.Start(start);
-        Close();
     }
 
     // ------------------------------------------------------------ test aid
