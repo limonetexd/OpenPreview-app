@@ -200,6 +200,70 @@ public sealed record PdfRenderOptions
     public int TileHeight { get; init; }
 }
 
+/// <summary>Premultiplied BGRA pixels of one annotation; (X, Y) is the top-left in the page image at that scale.</summary>
+public sealed record PdfSprite(byte[] Bgra, int X, int Y, int Width, int Height);
+
+/// <summary>Form field kinds, numbered as MuPDF's pdf_widget_type.</summary>
+public enum PdfWidgetType
+{
+    Unknown = 0,
+    Button,
+    CheckBox,
+    ComboBox,
+    ListBox,
+    RadioButton,
+    Signature,
+    Text,
+}
+
+/// <summary>An entry of a combo or list box: what is shown and the value stored.</summary>
+public readonly record struct PdfChoice(string Label, string Value);
+
+/// <summary>One form field widget on a page.</summary>
+public sealed record PdfWidget
+{
+    public int Id { get; init; }
+    public PdfWidgetType Type { get; init; }
+    public RectD Bounds { get; init; }
+
+    /// <summary>The field name; radio buttons of one group share it.</summary>
+    public string Name { get; init; } = "";
+
+    /// <summary>/TU, the field's description (tooltip).</summary>
+    public string Label { get; init; } = "";
+
+    /// <summary>The field value (a button's state name, a text field's text, a choice's first selection).</summary>
+    public string Value { get; init; } = "";
+
+    /// <summary>This check box or radio button is checked.</summary>
+    public bool IsOn { get; init; }
+
+    public int FieldFlags { get; init; }
+    public int MaxLength { get; init; }
+    public PdfTextAlignment Alignment { get; init; }
+
+    /// <summary>Font size of the field's text; 0 = chosen to fit.</summary>
+    public double FontSize { get; init; }
+
+    public IReadOnlyList<PdfChoice> Options { get; init; } = [];
+
+    /// <summary>Selected export values of a combo or list box.</summary>
+    public IReadOnlyList<string> Selected { get; init; } = [];
+
+    public bool ReadOnly => (FieldFlags & 1) != 0;
+    public bool Multiline => Type == PdfWidgetType.Text && (FieldFlags & (1 << 12)) != 0;
+    public bool Password => Type == PdfWidgetType.Text && (FieldFlags & (1 << 13)) != 0;
+    public bool Comb => Type == PdfWidgetType.Text && (FieldFlags & (1 << 24)) != 0;
+
+    /// <summary>A combo box that also accepts typed text.</summary>
+    public bool Editable => Type == PdfWidgetType.ComboBox && (FieldFlags & (1 << 18)) != 0;
+
+    public bool MultiSelect => Type == PdfWidgetType.ListBox && (FieldFlags & (1 << 21)) != 0;
+}
+
+/// <summary>A field's value, to put back (undo).</summary>
+public sealed record PdfFieldState(PdfWidgetType Type, IReadOnlyList<string> Values);
+
 /// <summary>A page taken out of a document, to put back (undo, move).</summary>
 public readonly record struct PdfRemovedPage(int ObjectNumber, int Index);
 

@@ -10,7 +10,7 @@ public enum KeywordResult { Changed, Unchanged, Duplicate }
 /// Tools › Show Inspector for images (InspectorController in Inspector.swift; Preview's PVInspector* panels): rows of
 /// the General Info, More Info, Keywords and Annotations tabs and the edits they make, without UI.
 /// </summary>
-public static class InspectorModel
+public static partial class InspectorModel
 {
     /// <summary>File attributes read by the app (size and dates of the file on disk).</summary>
     public sealed record FileFacts(long Size, DateTime? Created, DateTime? Modified);

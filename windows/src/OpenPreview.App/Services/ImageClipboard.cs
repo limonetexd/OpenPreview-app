@@ -30,6 +30,28 @@ internal static partial class ImageClipboard
 
     private static readonly uint s_png = RegisterClipboardFormatW("PNG");
 
+    private const uint CF_UNICODETEXT = 13;
+
+    [LibraryImport("user32.dll")] private static partial uint GetClipboardSequenceNumber();
+
+    /// <summary>Changes whenever the clipboard's contents change.</summary>
+    public static long SequenceNumber => GetClipboardSequenceNumber();
+
+    /// <summary>Plain text; an empty string leaves the clipboard empty.</summary>
+    public static void CopyText(nint hwnd, string text)
+    {
+        if (!Open(hwnd)) return;
+        try
+        {
+            EmptyClipboard();
+            if (text.Length > 0) Put(CF_UNICODETEXT, System.Text.Encoding.Unicode.GetBytes(text.ReplaceLineEndings("\r\n") + "\0"));
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
     private static bool Open(nint hwnd)
     {
         // Another application may hold the clipboard for a moment.

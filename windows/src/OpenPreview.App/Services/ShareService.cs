@@ -1,4 +1,5 @@
 using OpenPreview.Editing;
+using OpenPreview.Pdf;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage;
@@ -11,7 +12,18 @@ namespace OpenPreview.Services;
 /// </summary>
 internal static class ShareService
 {
-    public static void Share(nint hwnd, ImageDocument doc)
+    public static void Share(nint hwnd, ImageDocument doc) => Show(hwnd, doc.DisplayName,
+        () => doc.FilePath is { } p && !doc.IsEdited ? p : WriteTemporaryCopy(doc));
+
+    public static void Share(nint hwnd, PdfDocumentModel pdf) => Show(hwnd, pdf.DisplayName, () =>
+    {
+        if (pdf.FilePath is { } p && !pdf.IsEdited) return p;
+        var path = TemporaryPath(Path.GetFileNameWithoutExtension(pdf.DisplayName) + ".pdf");
+        pdf.Export(path, new PdfSaveOptions());
+        return path;
+    });
+
+    private static void Show(nint hwnd, string title, Func<string> file)
     {
         var manager = DataTransferManagerInterop.GetForWindow(hwnd);
         TypedEventHandler<DataTransferManager, DataRequestedEventArgs>? handler = null;
@@ -21,10 +33,9 @@ internal static class ShareService
             var deferral = e.Request.GetDeferral();
             try
             {
-                e.Request.Data.Properties.Title = doc.DisplayName;
-                var path = doc.FilePath is { } p && !doc.IsEdited ? p : WriteTemporaryCopy(doc);
-                var file = await StorageFile.GetFileFromPathAsync(path);
-                e.Request.Data.SetStorageItems([file]);
+                e.Request.Data.Properties.Title = title;
+                var storage = await StorageFile.GetFileFromPathAsync(file());
+                e.Request.Data.SetStorageItems([storage]);
             }
             catch (Exception ex)
             {
@@ -39,19 +50,24 @@ internal static class ShareService
         DataTransferManagerInterop.ShowShareUIForWindow(hwnd);
     }
 
-    private static string WriteTemporaryCopy(ImageDocument doc)
+    private static string TemporaryPath(string fileName)
     {
-        var type = doc.WritableTypes(SaveOperation.Save)[0];
         var root = Path.Combine(Path.GetTempPath(), "OpenPreview", "Share");
         DeleteOldCopies(root);
         var dir = Path.Combine(root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
+        return Path.Combine(dir, fileName);
+    }
+
+    private static string WriteTemporaryCopy(ImageDocument doc)
+    {
+        var type = doc.WritableTypes(SaveOperation.Save)[0];
         var ext = type switch
         {
             "public.jpeg" => ".jpg", "public.png" => ".png", "public.tiff" => ".tiff", "com.compuserve.gif" => ".gif",
             "com.microsoft.bmp" => ".bmp", "public.heic" => ".heic", _ => "",
         };
-        var path = Path.Combine(dir, Path.GetFileNameWithoutExtension(doc.DisplayName) + ext);
+        var path = TemporaryPath(Path.GetFileNameWithoutExtension(doc.DisplayName) + ext);
         File.WriteAllBytes(path, doc.Data(type));
         return path;
     }

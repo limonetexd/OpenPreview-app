@@ -11,8 +11,9 @@ using PreviewCore;
 namespace OpenPreview.Views;
 
 /// <summary>
-/// Markup toolbar under the window toolbar (MarkupBar.swift; AnnotationKit's AKToolbarView in Preview), image variant:
-/// selection tools, Instant Alpha, Sketch, Shapes, Text, Sign | Adjust Color, Adjust Size | Shape Style, Border, Fill, Text Style.
+/// Markup toolbar under the window toolbar (MarkupBar.swift; AnnotationKit's AKToolbarView in Preview).
+/// Images: selection tools, Instant Alpha, Sketch, Shapes, Text, Sign | Adjust Color, Adjust Size | styles.
+/// PDF: Text Selection, Rectangular Selection, Redact, Sketch, Shapes, Text, Sign, Note | styles.
 /// </summary>
 internal sealed partial class MarkupBar : UserControl
 {
@@ -29,14 +30,18 @@ internal sealed partial class MarkupBar : UserControl
     public static readonly MarkupKind[] ImageShapes =
         [MarkupKind.Line, MarkupKind.Arrow, MarkupKind.Rectangle, MarkupKind.RoundedRectangle, MarkupKind.Oval,
          MarkupKind.SpeechBubble, MarkupKind.Star, MarkupKind.Loupe, MarkupKind.Mask];
+    public static readonly MarkupKind[] PdfShapes =
+        [MarkupKind.Line, MarkupKind.Arrow, MarkupKind.Rectangle, MarkupKind.Oval, MarkupKind.SpeechBubble, MarkupKind.Star];
 
     /// <summary>Palette of the style popovers (StylePopoverController.palette): greys, vivid, soft and dark hues.</summary>
     public static readonly RGBAColor[][] Palette = BuildPalette();
 
     private readonly ToolState _tools;
     private readonly SignatureStore _signatures;
+    private readonly bool _pdf;
     private readonly ToggleSplitButton _selection = new();
-    private readonly ToggleButton _alpha = new(), _sketch = new(), _text = new();
+    private readonly ToggleButton _alpha = new(), _sketch = new(), _text = new(), _textSelect = new(), _rectSelect = new(),
+        _redact = new(), _note = new();
     private readonly ToggleSplitButton _shapes = new();
     private readonly DropDownButton _sign = new();
     private readonly Button _shapeStyle = new(), _border = new(), _fill = new(), _textStyle = new();
@@ -45,15 +50,26 @@ internal sealed partial class MarkupBar : UserControl
     private bool _refreshing;
 
     public event EventHandler? CreateSignatureRequested;
-    /// <summary>A window command by id (Adjust Color, Adjust Size).</summary>
+    /// <summary>A window command by id (Adjust Color, Adjust Size, Redact with its warning).</summary>
     public event Action<string>? CommandRequested;
     public event EventHandler? ManageSignaturesRequested;
 
-    public MarkupBar(ToolState tools, SignatureStore signatures)
+    public MarkupBar(ToolState tools, SignatureStore signatures, bool pdf = false)
     {
         _tools = tools;
         _signatures = signatures;
+        _pdf = pdf;
         var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Padding = new Thickness(10, 4, 10, 4) };
+
+        Configure(_textSelect, "Text Selection", Icons.TextSelection());
+        _textSelect.Click += (_, _) => Press(Tool.TextSelection);
+        Configure(_rectSelect, "Rectangular Selection", Icons.RectangularSelection());
+        _rectSelect.Click += (_, _) => Press(Tool.RectangularSelection);
+        Configure(_redact, "Redact", Icons.Redact());
+        // The window shows the redaction warning the first time.
+        _redact.Click += (_, _) => { CommandRequested?.Invoke("selectRedactTool"); Refresh(); };
+        Configure(_note, "Note", Icons.Note());
+        _note.Click += (_, _) => Press(Tool.Note);
 
         Configure(_selection, "Selection Tools", Icons.RectangularSelection());
         var selMenu = new MenuFlyout();
@@ -73,7 +89,7 @@ internal sealed partial class MarkupBar : UserControl
 
         Configure(_shapes, "Shapes", Icons.Shapes());
         var shapeMenu = new MenuFlyout();
-        foreach (var k in ImageShapes)
+        foreach (var k in pdf ? PdfShapes : ImageShapes)
         {
             var item = new MenuFlyoutItem { Text = k.Title() };
             item.Click += (_, _) => { _lastShape = k; _tools.Tool = Tool.Shape(k); };
@@ -90,23 +106,24 @@ internal sealed partial class MarkupBar : UserControl
         signMenu.Opening += (_, _) => FillSignatureMenu(signMenu);
         _sign.Flyout = signMenu;
 
-        stack.Children.Add(_selection);
-        stack.Children.Add(_alpha);
-        stack.Children.Add(_sketch);
-        stack.Children.Add(_shapes);
-        stack.Children.Add(_text);
-        stack.Children.Add(_sign);
+        UIElement[] buttons = pdf
+            ? [_textSelect, _rectSelect, _redact, _sketch, _shapes, _text, _sign, _note]
+            : [_selection, _alpha, _sketch, _shapes, _text, _sign];
+        foreach (var e in buttons) stack.Children.Add(e);
         stack.Children.Add(Separator());
 
-        var adjustColor = new Button { Content = Icons.AdjustColor() };
-        var adjustSize = new Button { Content = Icons.AdjustSize() };
-        Configure(adjustColor, "Adjust Color", null);
-        Configure(adjustSize, "Adjust Size", null);
-        adjustColor.Click += (_, _) => CommandRequested?.Invoke("showAdjustColor");
-        adjustSize.Click += (_, _) => CommandRequested?.Invoke("showAdjustSize");
-        stack.Children.Add(adjustColor);
-        stack.Children.Add(adjustSize);
-        stack.Children.Add(Separator());
+        if (!pdf)
+        {
+            var adjustColor = new Button { Content = Icons.AdjustColor() };
+            var adjustSize = new Button { Content = Icons.AdjustSize() };
+            Configure(adjustColor, "Adjust Color", null);
+            Configure(adjustSize, "Adjust Size", null);
+            adjustColor.Click += (_, _) => CommandRequested?.Invoke("showAdjustColor");
+            adjustSize.Click += (_, _) => CommandRequested?.Invoke("showAdjustSize");
+            stack.Children.Add(adjustColor);
+            stack.Children.Add(adjustSize);
+            stack.Children.Add(Separator());
+        }
 
         foreach (var (b, tip) in new[] { (_shapeStyle, "Shape Style"), (_border, "Border Color"), (_fill, "Fill Color"), (_textStyle, "Text Style") })
         {
@@ -141,7 +158,7 @@ internal sealed partial class MarkupBar : UserControl
     /// <summary>toolPressed: pressing an active creation tool again goes back to the selection tool.</summary>
     private void Press(Tool tool)
     {
-        _tools.Tool = _tools.Tool == tool && tool.IsCreation ? Tool.RectangularSelection : tool;
+        _tools.Tool = _tools.Tool == tool && tool.IsCreation ? _pdf ? Tool.TextSelection : Tool.RectangularSelection : tool;
         Refresh();
     }
 
@@ -159,6 +176,10 @@ internal sealed partial class MarkupBar : UserControl
                 _selection.Content = sel.Icon();
             }
             _selection.IsChecked = sel.Icon is not null;
+            _textSelect.IsChecked = t == Tool.TextSelection;
+            _rectSelect.IsChecked = t == Tool.RectangularSelection;
+            _redact.IsChecked = t == Tool.Redact;
+            _note.IsChecked = t == Tool.Note;
             _alpha.IsChecked = t == Tool.InstantAlpha;
             _sketch.IsChecked = t == Tool.Sketch;
             _text.IsChecked = t == Tool.Shape(MarkupKind.Text);

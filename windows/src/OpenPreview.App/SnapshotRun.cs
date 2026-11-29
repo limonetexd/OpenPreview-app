@@ -67,13 +67,15 @@ internal sealed partial class SnapshotRun
                 w.Activate();
                 if (_size is { } s) w.AppWindow.ResizeClient(new SizeInt32((int)(s.Width * Scale(w)), (int)(s.Height * Scale(w))));
                 await w.OpenPath(f);
-                Log($"opened {Path.GetFileName(f)}: {(w.Document is null ? "FAILED" : "ok")}");
+                Log($"opened {Path.GetFileName(f)}: {(w.Document is null && w.Pdf is null ? "FAILED" : "ok")}");
             }
             await Task.Delay(1500);
+            Log($"actions: {_actions.Count}");
             foreach (var a in _actions)
             {
                 var w = DocumentWindow.All.LastOrDefault();
                 if (w is null) break;
+                Log($"start {a}");
                 string result;
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 try { result = Perform(w, a) ? "ok" : "not handled"; }
@@ -99,7 +101,13 @@ internal sealed partial class SnapshotRun
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
 
-    private void Log(FormattableString line) => _log.AppendLine(FormattableString.Invariant(line));
+    private void Log(FormattableString line)
+    {
+        _log.AppendLine(FormattableString.Invariant(line));
+        // Written after every line so a run that hangs still shows the action it stopped at.
+        try { File.WriteAllText(Path.Combine(_outDir, "snapshot.txt"), _log.ToString()); }
+        catch (IOException) { }
+    }
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint hwnd);
@@ -109,6 +117,14 @@ internal sealed partial class SnapshotRun
     private static Point ToView(DocumentWindow w, double x, double y)
     {
         var p = w.View!.Viewport.ImageToView(new PointD(x, y));
+        return new Point(p.X, p.Y);
+    }
+
+    /// <summary>A point of the current PDF page in user space (origin bottom-left) as a view point.</summary>
+    private static Point ToPdfView(DocumentWindow w, double x, double y)
+    {
+        var pane = w.PdfPane!;
+        var p = pane.Viewport.ToView(pane.Viewport.CurrentPage, new PointD(x, y));
         return new Point(p.X, p.Y);
     }
 
@@ -155,6 +171,7 @@ internal sealed partial class SnapshotRun
                 {
                     "rect" => Tool.RectangularSelection, "ellipse" => Tool.EllipticalSelection, "lasso" => Tool.Lasso,
                     "smartLasso" => Tool.SmartLasso, "instantAlpha" => Tool.InstantAlpha, "sketch" => Tool.Sketch, "text" => Tool.TextSelection,
+                    "note" => Tool.Note, "redact" => Tool.Redact,
                     "shape" when parts.Length > 1 && Enum.TryParse<MarkupKind>(parts[1], out var k) => Tool.Shape(k),
                     "signature" when parts.Length > 1 => Tool.Signature(int.Parse(parts[1], CultureInfo.InvariantCulture)),
                     _ => null,
@@ -195,6 +212,11 @@ internal sealed partial class SnapshotRun
             case "endText" when view is not null:
                 view.Editor.EndTextEditing();
                 return true;
+            case "type" when w.PdfPane is not null:
+                return w.PdfPane.TypeInEditor(arg);
+            case "endText" when w.PdfPane is not null:
+                w.PdfPane.Editor.EndEditing();
+                return true;
             case "zoom" when view is not null && nums.Length >= 1:
                 view.Viewport.SetZoom(nums[0]);
                 return true;
@@ -220,6 +242,86 @@ internal sealed partial class SnapshotRun
                 view.Editor.PasteImage(img, WicImageCodec.Shared.Encode([new DecodedFrame(img, new ImageProperties())], "public.png"));
                 return true;
             }
+            // PDF view: points are PDF user space on the current page (origin bottom-left), as the tests use them.
+            case "pdfdrag" when w.PdfPane is not null && nums.Length >= 4:
+            {
+                var pane = w.PdfPane;
+                var mods = nums.Length > 4 ? KeyModifiers.Shift : KeyModifiers.None;
+                pane.PointerDown(ToPdfView(w, nums[0], nums[1]), mods, 1);
+                for (int i = 1; i <= 10; i++)
+                {
+                    double t = i / 10.0;
+                    pane.PointerDrag(ToPdfView(w, nums[0] + (nums[2] - nums[0]) * t, nums[1] + (nums[3] - nums[1]) * t), mods);
+                }
+                pane.PointerUp(ToPdfView(w, nums[2], nums[3]), mods);
+                return true;
+            }
+            case "pdfclick" when w.PdfPane is not null && nums.Length >= 2:
+            {
+                var pane = w.PdfPane;
+                var p = ToPdfView(w, nums[0], nums[1]);
+                pane.PointerDown(p, KeyModifiers.None, nums.Length > 2 ? (int)nums[2] : 1);
+                pane.PointerUp(p, KeyModifiers.None);
+                return true;
+            }
+            case "pdfhover" when w.PdfPane is not null && nums.Length >= 2:
+                w.PdfPane.Hover(ToPdfView(w, nums[0], nums[1]));
+                return true;
+            case "pdfwheel" when w.PdfPane is not null && nums.Length >= 3:
+            {
+                var mods = arg.EndsWith(",ctrl") ? VirtualKeyModifiers.Control
+                    : arg.EndsWith(",shift") ? VirtualKeyModifiers.Shift : VirtualKeyModifiers.None;
+                w.PdfPane.Wheel(ToPdfView(w, nums[0], nums[1]), (int)nums[2], horizontal: false, mods);
+                return true;
+            }
+            case "pdfpage" when w.PdfPane is not null && nums.Length >= 1:
+                w.PdfPane.Viewport.GoToPage((int)nums[0] - 1);
+                return true;
+            case "pdfmode" when w.PdfPane is not null:
+            {
+                PdfDisplayMode? mode = arg switch
+                {
+                    "continuous" => PdfDisplayMode.Continuous, "single" => PdfDisplayMode.SinglePage, "two" => PdfDisplayMode.TwoUp, _ => null,
+                };
+                if (mode is not { } m) return false;
+                w.PdfPane.Viewport.Mode = m;
+                return true;
+            }
+            case "pdfzoom" when w.PdfPane is not null && nums.Length >= 1:
+                w.PdfPane.Viewport.SetZoom(nums[0]);
+                return true;
+            case "pdfkey" when w.PdfPane is not null:
+            {
+                bool shift = arg.StartsWith("shift+");
+                var name = shift ? arg[6..] : arg;
+                EditorKey? key = name switch
+                {
+                    "delete" => EditorKey.ForwardDelete, "backspace" => EditorKey.Backspace, "esc" => EditorKey.Escape,
+                    "left" => EditorKey.Left, "right" => EditorKey.Right, "up" => EditorKey.Up, "down" => EditorKey.Down, _ => null,
+                };
+                return key is { } k && w.PdfPane.Editor.KeyDown(k, shift ? KeyModifiers.Shift : KeyModifiers.None);
+            }
+            case "pdfsearch" when w.PdfPane is not null:
+                w.PdfPane.Editor.Search(arg);
+                Log($"  search \"{arg}\": {w.PdfPane.Editor.SearchResults.Count} hits, index {w.PdfPane.Editor.SearchIndex}");
+                return true;
+            case "pdfmarkup" when w.PdfPane is not null:
+            {
+                PdfMarkupStyle? style = arg switch
+                {
+                    "highlight" => PdfMarkupStyle.Highlight, "underline" => PdfMarkupStyle.Underline,
+                    "strike" or "strikethrough" => PdfMarkupStyle.StrikeOut, _ => null,
+                };
+                if (style is not { } st) return false;
+                w.PdfPane.Editor.MarkUpSelection(st);
+                return true;
+            }
+            case "pdfendtext" when w.PdfPane is not null:
+                w.PdfPane.Editor.EndEditing();
+                return true;
+            case "pdfsave" when w.Pdf is not null:
+                w.Pdf.SaveAs(arg);
+                return true;
             // M4 panels: the same models and panel code as the controls.
             case "adjust" when w.Document is not null:
             {
@@ -440,9 +542,22 @@ internal sealed partial class SnapshotRun
 
     private void Capture(DocumentWindow w, int n)
     {
-        var name = $"{n}-{Sanitize(w.Document?.DisplayName ?? "empty")}";
+        var name = $"{n}-{Sanitize(w.Document?.DisplayName ?? w.Pdf?.DisplayName ?? "empty")}";
         if (WindowCapture.Capture(w.Hwnd) is { } png) File.WriteAllBytes(Path.Combine(_outDir, name + "-window.png"), png);
         Log($"captured {name}: title \"{w.AppTitleBar.Title}\" subtitle \"{w.AppTitleBar.Subtitle}\" markupBar {(w.MarkupBarVisible ? "shown" : "hidden")}");
+        if (w.PdfPane is { } pane && w.Pdf is { } pdf)
+        {
+            var pdfCanvas = pane.RenderSnapshot();
+            File.WriteAllBytes(Path.Combine(_outDir, name + "-canvas.png"), WicImageCodec.Shared.Encode([new DecodedFrame(pdfCanvas, new ImageProperties())], "public.png"));
+            var pdfViewport = pane.Viewport;
+            var pdfEditor = pane.Editor;
+            Log($"  pdf {pdf.PageCount} pages current {pdfViewport.CurrentPage} mode {pdfViewport.Mode} edited {pdf.IsEdited} locked {pdf.IsLocked}");
+            Log($"  view {pdfViewport.ViewSize.Width:0}x{pdfViewport.ViewSize.Height:0} mag {pdfViewport.Magnification:0.####} fit {pdfViewport.FitsWindow} scroll {pdfViewport.ScrollX:0.#},{pdfViewport.ScrollY:0.#} content {pdfViewport.ContentSize.Width:0.#}x{pdfViewport.ContentSize.Height:0.#}");
+            Log($"  marquee {(pdfEditor.Marquee is { } m ? $"{m.Page} {Rect(m.Rect)}" : "none")} text \"{pdfEditor.SelectedText.Replace("\n", "\\n")}\" selected {(pdfEditor.Selected is { } s ? $"page {s.Page} #{s.Annotation.Id} {s.Annotation.Type}" : "none")} magnifier {pdfEditor.MagnifierOn}");
+            Log($"  search \"{pdfEditor.SearchQuery}\" {pdfEditor.SearchResults.Count} hits index {pdfEditor.SearchIndex} annotations on page [{string.Join(", ", pdf.Annotations(pdfViewport.CurrentPage).Select(a => a.Type))}]");
+            Log($"  undo \"{pdf.UndoManager.UndoActionName}\" redo \"{pdf.UndoManager.RedoActionName}\" tool {w.Tools.Tool}");
+            return;
+        }
         if (w.View is not { } view || w.Document is not { } doc) return;
         var canvas = view.RenderSnapshot();
         File.WriteAllBytes(Path.Combine(_outDir, name + "-canvas.png"), WicImageCodec.Shared.Encode([new DecodedFrame(canvas, new ImageProperties())], "public.png"));

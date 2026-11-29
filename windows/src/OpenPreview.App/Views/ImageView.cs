@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
@@ -17,7 +16,6 @@ using OpenPreview.Rendering;
 using PreviewCore;
 using Windows.Foundation;
 using Windows.System;
-using Windows.UI.Core;
 using WinColor = Windows.UI.Color;
 
 namespace OpenPreview.Views;
@@ -46,9 +44,7 @@ public sealed partial class ImageView : UserControl, ICanvasHost
 
     private IPointerGesture? _gesture;
     private Point _lastGestureView;
-    private ulong _lastPressTime;
-    private Point _lastPressPos;
-    private int _clickCount;
+    private readonly ViewInput.ClickCounter _clicks = new();
 
     private TextBox? _textBox;
     private MarkupShape? _editingShape;
@@ -508,45 +504,14 @@ public sealed partial class ImageView : UserControl, ICanvasHost
 
     // MARK: Pointer
 
-    private static KeyModifiers Mods(VirtualKeyModifiers m) =>
-        (m.HasFlag(VirtualKeyModifiers.Shift) ? KeyModifiers.Shift : 0)
-        | (m.HasFlag(VirtualKeyModifiers.Control) ? KeyModifiers.Control : 0)
-        | (m.HasFlag(VirtualKeyModifiers.Menu) ? KeyModifiers.Alt : 0);
-
-    private static bool IsDown(VirtualKey k) => InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(CoreVirtualKeyStates.Down);
-
-    private static KeyModifiers CurrentMods() =>
-        (IsDown(VirtualKey.Shift) ? KeyModifiers.Shift : 0) | (IsDown(VirtualKey.Control) ? KeyModifiers.Control : 0) | (IsDown(VirtualKey.Menu) ? KeyModifiers.Alt : 0);
-
     private static PointD ToPoint(Point p) => new(p.X, p.Y);
-
-    [LibraryImport("user32.dll")]
-    private static partial uint GetDoubleClickTime();
-
-    [LibraryImport("user32.dll")]
-    private static partial int GetSystemMetrics(int index);
-
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool MessageBeep(uint type);
-
-    private int CountClicks(PointerPoint pt)
-    {
-        ulong t = pt.Timestamp;   // microseconds
-        double dx = Math.Abs(pt.Position.X - _lastPressPos.X), dy = Math.Abs(pt.Position.Y - _lastPressPos.Y);
-        bool near = dx <= GetSystemMetrics(36) / 2.0 && dy <= GetSystemMetrics(37) / 2.0;   // SM_CXDOUBLECLK, SM_CYDOUBLECLK
-        _clickCount = _clickCount > 0 && near && t - _lastPressTime <= GetDoubleClickTime() * 1000UL ? _clickCount + 1 : 1;
-        _lastPressTime = t;
-        _lastPressPos = pt.Position;
-        return _clickCount;
-    }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         var pt = e.GetCurrentPoint(_canvas);
         if (!pt.Properties.IsLeftButtonPressed) return;
         Focus(FocusState.Pointer);
-        PointerDown(pt.Position, Mods(e.KeyModifiers), CountClicks(pt));
+        PointerDown(pt.Position, ViewInput.Mods(e.KeyModifiers), _clicks.Count(pt));
         if (_gesture is not null) _canvas.CapturePointer(e.Pointer);
         e.Handled = true;
     }
@@ -554,14 +519,14 @@ public sealed partial class ImageView : UserControl, ICanvasHost
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var pt = e.GetCurrentPoint(_canvas);
-        if (_gesture is not null) PointerDrag(pt.Position, Mods(e.KeyModifiers));
+        if (_gesture is not null) PointerDrag(pt.Position, ViewInput.Mods(e.KeyModifiers));
         else Hover(pt.Position);
     }
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (_gesture is null) return;
-        PointerUp(e.GetCurrentPoint(_canvas).Position, Mods(e.KeyModifiers));
+        PointerUp(e.GetCurrentPoint(_canvas).Position, ViewInput.Mods(e.KeyModifiers));
         _canvas.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
@@ -668,7 +633,7 @@ public sealed partial class ImageView : UserControl, ICanvasHost
             VirtualKey.Down => EditorKey.Down,
             _ => null,
         };
-        if (key is { } k && Editor.KeyDown(k, CurrentMods()))
+        if (key is { } k && Editor.KeyDown(k, ViewInput.CurrentMods()))
         {
             e.Handled = true;
             return;
@@ -681,7 +646,7 @@ public sealed partial class ImageView : UserControl, ICanvasHost
     public double PixelsPerPoint => Viewport.PixelsPerPoint;
     public RectD VisibleImageRect => Viewport.VisibleImageRect;
     public void Invalidate() => _canvas.Invalidate();
-    public void Beep() => MessageBeep(0);
+    public void Beep() => ViewInput.Beep();
     public void ScrollByPoints(double dx, double dyUp) => Viewport.ScrollByPoints(dx, dyUp);
     public void SelectionDidChange() => SelectionFinished?.Invoke(this, EventArgs.Empty);
     public void CursorChanged() => UpdateCursor();

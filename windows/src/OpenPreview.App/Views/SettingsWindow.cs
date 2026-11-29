@@ -12,7 +12,8 @@ namespace OpenPreview.Views;
 
 /// <summary>
 /// Settings (PreferencesController in Panels.swift; Preview's PVPreferences panes): General = window background with
-/// Reset; Images = what 100 % means and how files open. The PDF pane comes with the PDF window (M6).
+/// Reset; Images = what 100 % means and how files open; PDF = 100 % scale, opening mode, last page, logical page
+/// numbers and the annotation name.
 /// </summary>
 internal sealed partial class SettingsWindow : Window
 {
@@ -48,9 +49,9 @@ internal sealed partial class SettingsWindow : Window
         SystemBackdrop = new MicaBackdrop();
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         double scale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new SizeInt32((int)(560 * scale), (int)(330 * scale)));
+        AppWindow.Resize(new SizeInt32((int)(560 * scale), (int)(430 * scale)));
 
-        foreach (var (title, glyph) in new[] { ("General", ""), ("Images", "") })
+        foreach (var (title, glyph) in new[] { ("General", ""), ("Images", ""), ("PDF", "") })
             _tabs.Items.Add(new SelectorBarItem { Text = title, Icon = new FontIcon { Glyph = glyph } });
         _tabs.SelectionChanged += (_, _) => ShowPane();
         _tabs.SelectedItem = _tabs.Items[0];
@@ -64,7 +65,12 @@ internal sealed partial class SettingsWindow : Window
         ShowPane();
     }
 
-    private void ShowPane() => _pane.Content = _tabs.SelectedItem is SelectorBarItem { Text: "Images" } ? ImagesPane() : GeneralPane();
+    private void ShowPane() => _pane.Content = _tabs.SelectedItem switch
+    {
+        SelectorBarItem { Text: "Images" } => ImagesPane(),
+        SelectorBarItem { Text: "PDF" } => PdfPane(),
+        _ => GeneralPane(),
+    };
 
     internal void SelectPane(string name)
     {
@@ -126,9 +132,39 @@ internal sealed partial class SettingsWindow : Window
         return r;
     }
 
+    private static CheckBox Check(string text, bool value, Action<bool> set)
+    {
+        var b = new CheckBox { Content = text, IsChecked = value };
+        b.Checked += (_, _) => set(true);
+        b.Unchecked += (_, _) => set(false);
+        return b;
+    }
+
     private UIElement ImagesPane() => Pane(
         ("Define 100% scale as:", Choice("1 image pixel equals 1 screen point", "Size on screen equals size on printout",
             _prefs.RespectDpiForScale, v => _prefs.RespectDpiForScale = v)),
         ("When opening files:", Choice("Open groups of files in the same window", "Open each file in its own window",
             _prefs.OpenEachFileInOwnWindow, v => _prefs.OpenEachFileInOwnWindow = v)));
+
+    /// <summary>Preview's PDF pane: scale, first-time view mode, last page, logical page numbers, annotation name.</summary>
+    private UIElement PdfPane()
+    {
+        var mode = new ComboBox
+        {
+            ItemsSource = new[] { "Automatically", "Continuous Scroll", "Single Page", "Two Pages" },
+            SelectedIndex = Math.Clamp(_prefs.PdfDefaultPageViewMode, 0, 3),
+            MinWidth = 220,
+        };
+        mode.SelectionChanged += (_, _) => { if (mode.SelectedIndex >= 0) _prefs.PdfDefaultPageViewMode = mode.SelectedIndex; };
+        var name = new TextBox { Text = _prefs.UserName, Width = 220 };
+        name.TextChanged += (_, _) => _prefs.UserName = name.Text;
+        return Pane(
+            ("Define 100% scale as:", Choice("1 point equals 1 screen pixel", "Size on screen equals size on printout",
+                _prefs.PdfRespectScreenDpi, v => _prefs.PdfRespectScreenDpi = v)),
+            ("Opening for the first time:", mode),
+            ("On opening documents:", Check("Start on the last viewed page", _prefs.PdfRememberPage, v => _prefs.PdfRememberPage = v)),
+            ("Viewing documents:", Check("Use logical page numbers (e.g. “iv”)", _prefs.PdfLogicalPages, v => _prefs.PdfLogicalPages = v)),
+            ("Annotations:", Check("Add name to annotations", _prefs.UseUserName, v => _prefs.UseUserName = v)),
+            ("Name:", name));
+    }
 }

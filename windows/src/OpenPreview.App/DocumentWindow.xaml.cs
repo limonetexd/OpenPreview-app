@@ -31,9 +31,9 @@ internal sealed class AppCommand
 }
 
 /// <summary>
-/// One image window (DocumentWindowController + ImageContentController of the macOS port): title with "W × H"
-/// subtitle, Preview's image toolbar, a menu bar with the image commands, the markup bar and the canvas.
-/// Sidebar, grouping and the full menu set are milestone M7; panels are M4.
+/// One document window (DocumentWindowController of the macOS port): title and subtitle, Preview's toolbar, menu bar,
+/// markup bar and the image canvas or PDF view (the PDF half is in DocumentWindow.Pdf.cs).
+/// Sidebar, grouping and the full menu set are milestone M7.
 /// </summary>
 public sealed partial class DocumentWindow : Window
 {
@@ -47,8 +47,9 @@ public sealed partial class DocumentWindow : Window
     private readonly Dictionary<string, AppCommand> _commands = new(StringComparer.Ordinal);
     private readonly List<(MenuFlyoutItem Item, AppCommand Command)> _menuItems = [];
     private readonly List<(Control Control, AppCommand Command)> _toolbarItems = [];
-    private readonly MarkupBar _markupBar;
-    private ToggleButton _markupButton = null!;
+    private MarkupBar _markupBar = null!;
+    private ToggleButton? _markupButton;
+    private MenuFlyoutSubItem? _signatureMenu;
     private bool _closeConfirmed;
 
     public DocumentWindow(ImageDocument? document, Prefs prefs, SignatureStore signatures)
@@ -65,17 +66,8 @@ public sealed partial class DocumentWindow : Window
             op.PreferredMinimumHeight = Scaled(300);
         }
         SizeAndCenter(960, 720);
-
-        _markupBar = new MarkupBar(Tools, signatures);
-        _markupBar.CreateSignatureRequested += async (_, _) => await CreateSignature();
-        _markupBar.ManageSignaturesRequested += async (_, _) => await Dialogs.ManageSignatures(Content.XamlRoot, _signatures);
-        _markupBar.CommandRequested += id => Perform(id);
-        MarkupBarHost.Child = _markupBar;
-
-        BuildCommands();
-        BuildToolbar();
-        BuildMenu();
         Tools.Changed += OnToolChange;
+        _signatures.Changed += OnSignaturesChanged;
         AppWindow.Closing += OnClosing;
         Activated += (_, e) =>
         {
@@ -88,8 +80,12 @@ public sealed partial class DocumentWindow : Window
         Closed += (_, _) =>
         {
             clipboard.Dispose();
+            _signatures.Changed -= OnSignaturesChanged;
+            _searching?.Cancel();
             All.Remove(this);
             RetargetPanels(All.LastOrDefault());
+            PdfPane?.Close();
+            Pdf?.Dispose();
             if (All.Count == 0) FloatingPanels.CloseAll();
         };
         All.Add(this);
@@ -129,13 +125,14 @@ public sealed partial class DocumentWindow : Window
 
     private void ShowEmpty()
     {
+        BuildUi();
         var open = new Button { Content = "Open…", HorizontalAlignment = HorizontalAlignment.Center };
         open.Click += async (_, _) => await OpenWithPicker();
         ContentHost.Children.Clear();
         ContentHost.Children.Add(new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center, Spacing = 12,
-            Children = { new TextBlock { Text = "Open an image to view or edit it.", HorizontalAlignment = HorizontalAlignment.Center }, open },
+            Children = { new TextBlock { Text = "Open an image or PDF document to view or edit it.", HorizontalAlignment = HorizontalAlignment.Center }, open },
         });
         UpdateTitle();
         RefreshCommands();
@@ -150,6 +147,7 @@ public sealed partial class DocumentWindow : Window
         View = view;
         ContentHost.Children.Clear();
         ContentHost.Children.Add(view);
+        BuildUi();
         doc.ContentChanged += (_, _) => { UpdateTitle(); RefreshCommands(); };
         // The change count moves after the undo action ran, so the "Edited" title is refreshed here too.
         doc.UndoManager.Changed += (_, _) => { UpdateTitle(); RefreshCommands(); };
@@ -166,6 +164,13 @@ public sealed partial class DocumentWindow : Window
     /// <summary>Title: file name (plus "Edited"); subtitle: "W × H" or "i of n · W × H" (ImageContentController.subtitle).</summary>
     private void UpdateTitle()
     {
+        if (Pdf is { } pdf)
+        {
+            Title = pdf.DisplayName;
+            AppTitleBar.Title = pdf.IsEdited ? $"{pdf.DisplayName} — Edited" : pdf.DisplayName;
+            AppTitleBar.Subtitle = PdfEdit?.Subtitle ?? "";
+            return;
+        }
         if (Document is not { } doc)
         {
             Title = AppTitleBar.Title = "OpenPreview";
@@ -215,12 +220,67 @@ public sealed partial class DocumentWindow : Window
 
     private void Add(AppCommand c) => _commands[c.Id] = c;
 
-    private void BuildCommands()
+    /// <summary>Menu bar, toolbar and markup bar for the content (rebuilt when an empty window gets a document).</summary>
+    private void BuildUi()
+    {
+        _commands.Clear();
+        _menuItems.Clear();
+        _toolbarItems.Clear();
+        _markupButton = null;
+        _signatureMenu = null;
+        MainMenuBar.Items.Clear();
+        LeftTools.Children.Clear();
+        RightTools.Children.Clear();
+
+        _markupBar = new MarkupBar(Tools, _signatures, pdf: Pdf is not null);
+        _markupBar.CreateSignatureRequested += async (_, _) => await CreateSignature();
+        _markupBar.ManageSignaturesRequested += async (_, _) => await Dialogs.ManageSignatures(Content.XamlRoot, _signatures);
+        _markupBar.CommandRequested += id => Perform(id);
+        MarkupBarHost.Child = _markupBar;
+
+        AddCommonCommands();
+        if (Pdf is not null)
+        {
+            BuildPdfCommands();
+            BuildPdfToolbar();
+            BuildPdfMenu();
+        }
+        else if (Document is not null)
+        {
+            BuildCommands();
+            BuildToolbar();
+            BuildMenu();
+        }
+        else
+        {
+            MainMenuBar.Items.Add(Menu("File", Item("openDocument"), Sep(), Item("performClose"), Sep(), Item("showPreferences")));
+        }
+        RefreshCommands();
+    }
+
+    private void AddCommonCommands()
     {
         Add(new() { Id = "openDocument", Text = "Open…", Execute = () => _ = OpenWithPicker(), Keys = [(VirtualKey.O, Ctrl)] });
+        Add(new() { Id = "performClose", Text = "Close Window", Execute = () => _ = RequestCloseAsync(), Keys = [(VirtualKey.W, Ctrl)] });
+        Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
+        Add(new()
+        {
+            Id = "toggleMarkupToolbar", Text = "Show Markup Toolbar", Execute = ToggleMarkupToolbar, CanExecute = () => HasDoc || HasPdf,
+            DynamicText = () => MarkupBarVisible ? "Hide Markup Toolbar" : "Show Markup Toolbar", Keys = [(VirtualKey.A, Ctrl | Shift)],
+        });
+        Add(new()
+        {
+            Id = "showInspector", Text = "Show Inspector", Execute = () => InspectorPanel.Shared.Toggle(this),
+            DynamicText = () => InspectorPanel.IfCreated?.IsShown == true ? "Hide Inspector" : "Show Inspector", Keys = [(VirtualKey.I, Ctrl)],
+        });
+        Add(new() { Id = "createSignature", Text = "Create Signature…", Execute = () => _ = CreateSignature(), CanExecute = () => HasDoc || HasPdf });
+        Add(new() { Id = "manageSignatures", Text = "Manage Signatures…", Execute = () => _ = Dialogs.ManageSignatures(Content.XamlRoot, _signatures), CanExecute = () => _signatures.Signatures.Count > 0 });
+    }
+
+    private void BuildCommands()
+    {
         Add(new() { Id = "saveDocument", Text = "Save", Execute = () => _ = SaveAsync(), CanExecute = () => HasDoc, Keys = [(VirtualKey.S, Ctrl)] });
         Add(new() { Id = "saveDocumentAs", Text = "Save As…", Execute = () => _ = SaveAsAsync(), CanExecute = () => HasDoc, Keys = [(VirtualKey.S, Ctrl | Shift)] });
-        Add(new() { Id = "performClose", Text = "Close Window", Execute = () => _ = RequestCloseAsync(), Keys = [(VirtualKey.W, Ctrl)] });
 
         Add(new()
         {
@@ -253,17 +313,7 @@ public sealed partial class DocumentWindow : Window
         Add(new() { Id = "zoomIn", Text = "Zoom In", Execute = () => View?.Viewport.ZoomIn(), CanExecute = () => View?.Viewport.CanZoomIn ?? false, Keys = [(OemPlus, Ctrl), (VirtualKey.Add, Ctrl)], KeyText = "Ctrl++" });
         Add(new() { Id = "zoomOut", Text = "Zoom Out", Execute = () => View?.Viewport.ZoomOut(), CanExecute = () => View?.Viewport.CanZoomOut ?? false, Keys = [(OemMinus, Ctrl), (VirtualKey.Subtract, Ctrl)], KeyText = "Ctrl+-" });
         Add(new() { Id = "zoomToSelection", Text = "Zoom to Selection", Execute = ZoomToSelection, CanExecute = () => Editor?.CanUseSelection ?? false, Keys = [(VirtualKey.Multiply, Ctrl)], KeyText = "Ctrl+*" });
-        Add(new()
-        {
-            Id = "toggleMarkupToolbar", Text = "Show Markup Toolbar", Execute = ToggleMarkupToolbar,
-            DynamicText = () => MarkupBarVisible ? "Hide Markup Toolbar" : "Show Markup Toolbar", Keys = [(VirtualKey.A, Ctrl | Shift)],
-        });
 
-        Add(new()
-        {
-            Id = "showInspector", Text = "Show Inspector", Execute = () => InspectorPanel.Shared.Toggle(this),
-            DynamicText = () => InspectorPanel.IfCreated?.IsShown == true ? "Hide Inspector" : "Show Inspector", Keys = [(VirtualKey.I, Ctrl)],
-        });
         Add(new()
         {
             Id = "toggleMagnifier", Text = "Show Magnifier", Execute = () => Editor?.ToggleMagnifier(), CanExecute = () => HasDoc,
@@ -275,7 +325,6 @@ public sealed partial class DocumentWindow : Window
         Add(new() { Id = "showLocationInfo", Text = "Show Location Info", Execute = () => _ = ShowLocationAsync(), CanExecute = () => HasDoc });
         Add(new() { Id = "exportDocument", Text = "Export As…", Execute = () => _ = ExportAsync(), CanExecute = () => HasDoc });
         Add(new() { Id = "exportAsPDF", Text = "Export as PDF…", Execute = () => _ = ExportAsPdfAsync(), CanExecute = () => HasDoc });
-        Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
 
         AddTool("selectRectangularSelectionTool", "Rectangular Selection", Tool.RectangularSelection, ensureBar: false);
         AddTool("selectEllipticalSelectionTool", "Elliptical Selection", Tool.EllipticalSelection, ensureBar: false);
@@ -285,9 +334,6 @@ public sealed partial class DocumentWindow : Window
         AddTool("selectSketchTool", "Sketch", Tool.Sketch, ensureBar: true);
         foreach (var k in AnnotateShapes)
             AddTool($"selectShapeTool:{k}", k.Title(), Tool.Shape(k), ensureBar: true);
-
-        Add(new() { Id = "createSignature", Text = "Create Signature…", Execute = () => _ = CreateSignature(), CanExecute = () => HasDoc });
-        Add(new() { Id = "manageSignatures", Text = "Manage Signatures…", Execute = () => _ = Dialogs.ManageSignatures(Content.XamlRoot, _signatures), CanExecute = () => _signatures.Signatures.Count > 0 });
 
         Add(new() { Id = "rotateLeft", Text = "Rotate Left", Execute = () => Editor?.RotateLeft(), CanExecute = () => HasDoc, Keys = [(VirtualKey.L, Ctrl)] });
         Add(new() { Id = "rotateRight", Text = "Rotate Right", Execute = () => Editor?.RotateRight(), CanExecute = () => HasDoc, Keys = [(VirtualKey.R, Ctrl)] });
@@ -306,16 +352,21 @@ public sealed partial class DocumentWindow : Window
         [MarkupKind.Arrow, MarkupKind.Line, MarkupKind.Loupe, MarkupKind.Mask, MarkupKind.Oval, MarkupKind.Rectangle,
          MarkupKind.RoundedRectangle, MarkupKind.SpeechBubble, MarkupKind.Star, MarkupKind.Text];
 
+    /// <summary>The selection tool of the content: text for PDF, a rectangle for images.</summary>
+    private Tool DefaultTool => Pdf is null ? Tool.RectangularSelection : Tool.TextSelection;
+
     private void AddTool(string id, string text, Tool tool, bool ensureBar) => Add(new()
     {
-        Id = id, Text = text, CanExecute = () => HasDoc, IsChecked = () => Tools.Tool == tool,
-        Execute = () =>
-        {
-            if (ensureBar) EnsureMarkupBarVisible();
-            // choose(_:): picking the active creation tool again returns to the selection tool.
-            Tools.Tool = Tools.Tool == tool && tool.IsCreation ? Tool.RectangularSelection : tool;
-        },
+        Id = id, Text = text, CanExecute = () => HasDoc || HasPdf, IsChecked = () => Tools.Tool == tool,
+        Execute = () => Choose(tool, ensureBar),
     });
+
+    /// <summary>choose(_:): picking the active creation tool again returns to the selection tool.</summary>
+    private void Choose(Tool tool, bool ensureBar)
+    {
+        if (ensureBar) EnsureMarkupBarVisible();
+        Tools.Tool = Tools.Tool == tool && tool.IsCreation ? DefaultTool : tool;
+    }
 
     internal bool Perform(string id)
     {
@@ -328,7 +379,7 @@ public sealed partial class DocumentWindow : Window
     {
         if (!c.CanExecute())
         {
-            View?.Beep();
+            ViewInput.Beep();
             return;
         }
         c.Execute();
@@ -345,14 +396,15 @@ public sealed partial class DocumentWindow : Window
         }
         foreach (var (control, c) in _toolbarItems) control.IsEnabled = c.CanExecute();
         if (_markupButton is not null) _markupButton.IsChecked = MarkupBarVisible;
+        RefreshPdfToolbar();
     }
 
     private void OnToolChange(ToolChange change)
     {
         switch (change)
         {
-            case ToolChange.Tool: Editor?.ToolChanged(); break;
-            case ToolChange.Style: Editor?.StyleChanged(); break;
+            case ToolChange.Tool: Editor?.ToolChanged(); PdfEdit?.ToolChanged(); break;
+            case ToolChange.Style: Editor?.StyleChanged(); PdfEdit?.StyleChanged(); break;
         }
         _markupBar.Refresh();
         RefreshCommands();
@@ -362,7 +414,7 @@ public sealed partial class DocumentWindow : Window
     {
         bool show = !MarkupBarVisible;
         MarkupBarHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) Tools.Tool = Tool.RectangularSelection;
+        if (!show) Tools.Tool = DefaultTool;
         RefreshCommands();
     }
 
@@ -391,7 +443,7 @@ public sealed partial class DocumentWindow : Window
             // Keys typed in the inline text editor stay with the text box (its own copy, paste, undo, select all).
             acc.Invoked += (_, e) =>
             {
-                if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox) { e.Handled = false; return; }
+                if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or PasswordBox) { e.Handled = false; return; }
                 e.Handled = true;
                 Run(c);
             };
@@ -425,8 +477,8 @@ public sealed partial class DocumentWindow : Window
         annotate.Items.Add(signature);
         foreach (var k in AnnotateShapes) annotate.Items.Add(Item($"selectShapeTool:{k}"));
         annotate.Items.Add(Item("selectSketchTool"));
+        _signatureMenu = signature;
         FillSignatureMenu(signature);
-        _signatures.Changed += (_, _) => FillSignatureMenu(signature);
 
         MainMenuBar.Items.Add(Menu("Tools", Item("showInspector"), Item("toggleMagnifier"), Sep(), Item("showAdjustColor"), Item("showAdjustSize"), Sep(),
             Item("selectRectangularSelectionTool"), Item("selectEllipticalSelectionTool"), Item("selectLassoTool"), Item("selectSmartLassoTool"),
@@ -434,6 +486,11 @@ public sealed partial class DocumentWindow : Window
             Item("rotateLeft"), Item("rotateRight"), Item("flipHorizontal"), Item("flipVertical"), Item("cropToSelection"), Sep(),
             Item("assignProfile"), Item("showLocationInfo")));
         RefreshCommands();
+    }
+
+    private void OnSignaturesChanged(object? sender, EventArgs e)
+    {
+        if (_signatureMenu is { } menu) FillSignatureMenu(menu);
     }
 
     private void FillSignatureMenu(MenuFlyoutSubItem menu)
@@ -444,12 +501,7 @@ public sealed partial class DocumentWindow : Window
         {
             int index = i;
             var item = new MenuFlyoutItem { Text = $"Signature {i + 1}" };
-            item.Click += (_, _) =>
-            {
-                EnsureMarkupBarVisible();
-                var tool = Tool.Signature(index);
-                Tools.Tool = Tools.Tool == tool ? Tool.RectangularSelection : tool;
-            };
+            item.Click += (_, _) => Choose(Tool.Signature(index), ensureBar: true);
             menu.Items.Add(item);
         }
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
@@ -488,21 +540,25 @@ public sealed partial class DocumentWindow : Window
         return b;
     }
 
-    /// <summary>Image toolbar (default items of DocumentWindowController.toolbarDefaultItemIdentifiers).</summary>
-    private void BuildToolbar()
+    /// <summary>The View button with the sidebar modes (M7) and the given layout items.</summary>
+    private void AddViewButton(params MenuFlyoutItemBase[] layouts)
     {
         var view = new DropDownButton { Content = Icons.Glyph(""), Padding = new Thickness(8, 6, 8, 6) };
         Flatten(view);
         ToolTipService.SetToolTip(view, "Change how the document is displayed");
         AutomationProperties.SetName(view, "View");
         var viewMenu = new MenuFlyout();
-        // Sidebar modes and page layouts come with the sidebar (M7).
-        foreach (var t in new[] { "Hide Sidebar", "Thumbnails", "Table of Contents", "Highlights and Notes", "Bookmarks", "Contact Sheet", "-",
-                                  "Continuous Scroll", "Single Page", "Two Pages" })
-            viewMenu.Items.Add(t == "-" ? new MenuFlyoutSeparator() : new MenuFlyoutItem { Text = t, IsEnabled = false });
+        // Sidebar modes come with the sidebar (M7).
+        foreach (var t in new[] { "Hide Sidebar", "Thumbnails", "Table of Contents", "Highlights and Notes", "Bookmarks", "Contact Sheet" })
+            viewMenu.Items.Add(new MenuFlyoutItem { Text = t, IsEnabled = false });
+        viewMenu.Items.Add(new MenuFlyoutSeparator());
+        foreach (var item in layouts) viewMenu.Items.Add(item);
         view.Flyout = viewMenu;
         LeftTools.Children.Add(view);
+    }
 
+    private void AddInspectorZoomShare()
+    {
         RightTools.Children.Add(ToolbarButton("", "Inspector", "showInspector"));
         var zoom = new StackPanel { Orientation = Orientation.Horizontal };
         zoom.Children.Add(ToolbarButton("", "Zoom Out", "zoomOut"));
@@ -510,17 +566,36 @@ public sealed partial class DocumentWindow : Window
         RightTools.Children.Add(zoom);
         RightTools.Children.Add(ToolbarButton("", "Share", "share"));
         RightTools.Children.Add(new Border { Width = 16 });
+    }
+
+    private void AddRotateButton()
+    {
         // Rotate turns left (rotate.left); the Segoe glyph turns clockwise, so it is mirrored.
         var rotate = ToolbarButton("", "Rotate", "rotateLeft");
         ((FrameworkElement)rotate.Content).RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
         ((FrameworkElement)rotate.Content).RenderTransform = new Microsoft.UI.Xaml.Media.ScaleTransform { ScaleX = -1 };
         RightTools.Children.Add(rotate);
+    }
+
+    private void AddMarkupButton()
+    {
         _markupButton = new ToggleButton { Content = Icons.Glyph(""), Padding = new Thickness(9, 6, 9, 6) };
         Flatten(_markupButton);
         ToolTipService.SetToolTip(_markupButton, "Markup");
         AutomationProperties.SetName(_markupButton, "Markup");
         _markupButton.Click += (_, _) => Run(_commands["toggleMarkupToolbar"]);
+        _markupButton.IsChecked = MarkupBarVisible;
         RightTools.Children.Add(_markupButton);
+    }
+
+    /// <summary>Image toolbar (default items of DocumentWindowController.toolbarDefaultItemIdentifiers).</summary>
+    private void BuildToolbar()
+    {
+        AddViewButton(new MenuFlyoutItem { Text = "Continuous Scroll", IsEnabled = false },
+            new MenuFlyoutItem { Text = "Single Page", IsEnabled = false }, new MenuFlyoutItem { Text = "Two Pages", IsEnabled = false });
+        AddInspectorZoomShare();
+        AddRotateButton();
+        AddMarkupButton();
     }
 
     // MARK: Clipboard and sharing
@@ -545,7 +620,8 @@ public sealed partial class DocumentWindow : Window
 
     private void Share()
     {
-        if (Document is { } doc) ShareService.Share(Hwnd, doc);
+        if (Pdf is { } pdf) ShareService.Share(Hwnd, pdf);
+        else if (Document is { } doc) ShareService.Share(Hwnd, doc);
     }
 
     // MARK: Panels and sheets (M4)
@@ -646,26 +722,36 @@ public sealed partial class DocumentWindow : Window
 
     internal async Task OpenPath(string path)
     {
-        ImageDocument doc;
+        ImageDocument? doc = null;
+        PdfDocumentModel? pdf = null;
         try
         {
-            doc = await Task.Run(() => ImageDocument.Open(path, App.Codec));
+            if (await Task.Run(() => IsPdf(path))) pdf = await Task.Run(() => PdfDocumentModel.Open(path, _prefs, App.Codec));
+            else doc = await Task.Run(() => ImageDocument.Open(path, App.Codec));
         }
-        catch (Exception e) when (e is PreviewException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is PreviewException or PdfException or IOException or UnauthorizedAccessException)
         {
             await WhenLoaded();
             await Dialogs.ShowError(Content.XamlRoot, $"The file “{Path.GetFileName(path)}” couldn’t be opened.", e.Message);
             return;
         }
-        if (Document is null)
+        var target = this;
+        if (Document is not null || Pdf is not null)
         {
-            ShowDocument(doc);
+            target = new DocumentWindow(null, _prefs, _signatures);
+            target.Activate();
         }
-        else
-        {
-            var w = new DocumentWindow(doc, _prefs, _signatures);
-            w.Activate();
-        }
+        if (pdf is not null) target.ShowPdf(pdf);
+        else target.ShowDocument(doc!);
+    }
+
+    /// <summary>The PDF header may follow a few other bytes.</summary>
+    private static bool IsPdf(string path)
+    {
+        using var file = File.OpenRead(path);
+        var head = new byte[1024];
+        int n = file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        return head.AsSpan(0, n).IndexOf("%PDF-"u8) >= 0;
     }
 
     /// <summary>Dialogs need the window's XamlRoot, which exists once the content is loaded.</summary>
@@ -680,6 +766,7 @@ public sealed partial class DocumentWindow : Window
     /// <summary>Save: in place when the file's own type is writable, otherwise Save As.</summary>
     internal async Task<bool> SaveAsync()
     {
+        if (Pdf is not null) return await SavePdfAsync();
         if (Document is not { } doc) return false;
         Editor?.EndTextEditing();
         if (!doc.CanSaveInPlace) return await SaveAsAsync();
@@ -704,6 +791,7 @@ public sealed partial class DocumentWindow : Window
 
     private async Task<bool> SaveAsAsync()
     {
+        if (Pdf is not null) return await SavePdfAsAsync();
         if (Document is not { } doc) return false;
         Editor?.EndTextEditing();
         var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(doc.DisplayName) };
@@ -738,7 +826,12 @@ public sealed partial class DocumentWindow : Window
     {
         if (_closeConfirmed) return;
         Editor?.EndTextEditing();
-        if (Document is not { IsEdited: true }) return;
+        PdfEdit?.EndEditing();
+        if (Document is not { IsEdited: true } && Pdf is not { IsEdited: true })
+        {
+            PdfEdit?.SaveViewState();
+            return;
+        }
         e.Cancel = true;
         _ = RequestCloseAsync();
     }
@@ -754,12 +847,15 @@ public sealed partial class DocumentWindow : Window
         try
         {
             Editor?.EndTextEditing();
-            if (Document is { IsEdited: true } doc)
+            PdfEdit?.EndEditing();
+            var edited = Document is { IsEdited: true } doc ? doc.DisplayName : Pdf is { IsEdited: true } pdf ? pdf.DisplayName : null;
+            if (edited is not null)
             {
-                var choice = await Dialogs.AskToSave(Content.XamlRoot, doc.DisplayName);
+                var choice = await Dialogs.AskToSave(Content.XamlRoot, edited);
                 if (choice == SaveChoice.Cancel) return;
                 if (choice == SaveChoice.Save && !await SaveAsync()) return;
             }
+            PdfEdit?.SaveViewState();
             _closeConfirmed = true;
             Close();
         }

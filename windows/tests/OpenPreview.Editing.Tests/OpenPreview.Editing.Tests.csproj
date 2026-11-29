@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- M3 model tests: image document edits/undo/saving, viewport, canvas interactions. Saving tests use the WIC codec. -->
+  <!--
+    Model tests: image window (M3) and PDF window (M6). Saving tests use the WIC codec; the PDF tests need
+    openpreview_mupdf.dll (native\build.ps1).
+  -->
   <PropertyGroup>
     <TargetFramework>$(OpenPreviewWindowsTfm)</TargetFramework>
     <SupportedOSPlatformVersion>$(OpenPreviewMinWindows)</SupportedOSPlatformVersion>
@@ -28,6 +31,9 @@
   <ItemGroup>
     <None Include="..\Fixtures\**\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\PreviewCore.Tests\TestImages.cs" Link="TestImages.cs" />
+    <Compile Include="..\OpenPreview.Pdf.Tests\TestPdf.cs" Link="TestPdf.cs" />
   </ItemGroup>
+
+  <Import Project="..\..\native\openpreview-mupdf.targets" />
 
 </Project>

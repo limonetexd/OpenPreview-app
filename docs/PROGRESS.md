@@ -9,7 +9,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M3 — Image window — checks for the user pending (signature pad, display scaling, touchpad)
 - [x] M4 — Panels — live mouse/keyboard click-through pending (the PC was locked; see the M4 log)
 - [x] M5 — PDF engine (MuPDF) — checks for the user pending (see the M5 log)
-- [ ] M6 — PDF window
+- [x] M6 — PDF window — live mouse/keyboard checks for the user pending (see the M6 log)
 - [ ] M7 — Sidebar, documents, grouping, menus
 - [ ] M8 — Spacebar preview (OpenPreview.Peek)
 - [ ] M9 — Explorer integration
@@ -17,9 +17,10 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [ ] M11 — Parity pass
 
 ## Next step
-1. M6: the PDF window (`docs/WINDOWS_PLAN.md`; read `PDFContent.swift` and `reference/compare/pdf-view.md`).
-2. Open user checks in the M3, M4 and M5 logs ("Checks for the user"), and the Remove Background decision (ONNX model
-   or leave it hidden).
+1. M7: sidebar, several documents in one window, menus (`docs/WINDOWS_PLAN.md`; read `Sidebar.swift`,
+   `DocumentController.swift`, `reference/compare/sidebar.md`, `app-shell.md`).
+2. Open user checks in the M3–M6 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
+   hidden).
 
 ## Decisions
 | Date | Decision | Why |
@@ -61,6 +62,8 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | Saving keeps a file's existing encryption unchanged | The macOS port re-encrypts with the typed password as both user and owner password; keeping the original loses nothing. |
 | 2026-11-29 | Undo of pages and annotations is app-level: removed objects stay in memory and are put back; no MuPDF journal | Mirrors `PDFContainer`'s undo methods. |
 | 2026-11-29 | PDF export of images is `OpenPreview.Pdf.PdfExportCodec`, wrapping the WIC codec; pixels are stored losslessly | ImageIO writes PDF on macOS, WIC cannot. Photo PDFs may be larger than Preview's (not compared). |
+| 2026-11-29 | PDF view logic is in `OpenPreview.Editing/Pdf` (document model, editor, viewport, text index, detectors); `PdfView` only draws and forwards input | Same split as M3. |
+| 2026-11-29 | Data detectors are regular expressions (links, mail, phone, dates); printing is `PrintDlgW` + GDI bitmaps | Windows has no NSDataDetector; the classic print dialog works unpackaged. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -90,6 +93,8 @@ Panels and dialogs (M4): `--do adjust:Exposure=0.8`, `--do inspector:Keywords`, 
 (controls of the open dialog, or of a panel with `@color`/`@inspector`/`@settings`, set through the visual tree and UI
 Automation) and `--do ui:capture:<file>.png` (the dialog or panel rendered with RenderTargetBitmap; window captures of the
 Mica panels come out black). Each action line also gives its time and the time of the last display image.
+PDF actions (coordinates in page points, origin bottom-left): `pdfdrag`, `pdfclick`, `pdfhover`, `pdfwheel`, `pdfpage`,
+`pdfmode`, `pdfzoom`, `pdfkey`, `pdfsearch`, `pdfmarkup`, `pdfendtext`, `pdfsave`.
 
 ## Layout
 | Path | What |
@@ -339,6 +344,34 @@ Inferred (marked in the code or only here):
 - Search includes text hidden by a clipping path. New protection is AES-256. Free text is limited to Helvetica, Times and
   Courier (MuPDF writes appearances for the standard fonts).
 
+### M6 — PDF window (done 2026-11-29, live checks for the user pending)
+Continuous, single and two-page layout, zoom, text and automatic selection, marquee with handles, markup tools that make
+real annotations, notes, highlight colour menu, bookmarks, links, data detectors, forms, search, print, annotation
+copy/paste/duplicate, page rotate/insert/delete, magnifier, PDF pane of Settings, PDF tabs of the Inspector.
+
+Verified on the PC:
+- `dotnet build OpenPreview.sln -p:Platform=x64`: 0 warnings, 0 errors. `dotnet test`: PreviewCore.Tests 89,
+  OpenPreview.Editing.Tests 239, OpenPreview.Pdf.Tests 53, OpenPreview.Imaging.Tests 62 passed; 0 failed, 0 skipped.
+- ARM64 native DLL and app rebuilt (not run, no device).
+- Scripted runs of the real app (snapshot harness, screenshots checked by eye): open `sample.pdf`; highlight a selection;
+  rectangle, arrow, note, text box, redaction mark; search "fox" (120 hits); save and reopen (annotations kept, no author
+  written); two-page mode, rotate, insert blank page, bookmark ribbon, marquee copy, Inspector, Settings › PDF; fill a
+  text field and a checkbox in a small form and save.
+- The saved file rendered with Windows' own PDF engine (`Windows.Data.Pdf`, not MuPDF): annotations visible, redacted
+  text gone.
+
+Not run: mouse and keyboard input on the PDF view, the Print dialog, the highlight colour menu, the data detector menu,
+the note editor's look, Edge/Acrobat.
+
+Checks for the user:
+- Drag to select text, scroll, Ctrl+wheel zoom, Ctrl+C / Ctrl+A, arrows and Page Up/Down.
+- Highlight button menu: each colour, underline, strike through. Add a note and edit it; drag and resize a shape.
+- Click a link and a mail address in a PDF (a menu must appear; nothing opens by itself).
+- File › Print to "Microsoft Print to PDF"; open a saved annotated file in Edge or Acrobat.
+
+Inferred (also marked in the code): underline/strike colour for strike through; data detector patterns (no street
+addresses); keyboard navigation keys; move cursor instead of open/closed hand; canvas colour.
+
 ## Known problems / open items
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
   re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
@@ -362,10 +395,9 @@ Inferred (marked in the code or only here):
 - Colour filters run on the CPU with a float copy of the image (16 bytes per pixel: ~860 MB for a 54 MP photo) for the
   full-resolution result (background display, save, export). The live preview uses a reduced copy (M4). Vectorising or
   working in strips would cut time and memory; not measured beyond the 54 MP run in the M4 log.
-- PDF: a page is parsed again for every tile (cache display lists in M6); inserted pages lose form field data and
-  links that jump inside their source; form fields are not exposed yet (M6).
-- Until M6: opening PDF files, the PDF pane of Settings, PDF tabs of the Inspector. Until M7: sidebar
-  and page items of the View menu, autosave/versions, Go menu.
+- PDF: inserted pages lose form field data and links that jump inside their source. Note popups are one sticky editor in
+  the side gutter (no stacked or always-visible popups).
+- Until M7: sidebar and contact sheet, sidebar items of the View menu, autosave/versions.
 - Assign Profile lists the macOS port's fixed set of colour spaces, not the profiles installed on the PC.
 - Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).
 - `Microsoft.WindowsAppSDK` 2.7 brings `Microsoft.WindowsAppSDK.ML` and a 23.6 MB `onnxruntime.dll` into the output;

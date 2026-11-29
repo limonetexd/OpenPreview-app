@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Image window model without UI (milestone M3): document with named undo/redo and lossless saving, tools, viewport
-    (zoom/scroll) math, and the canvas interaction state machine of macos/Sources/OpenPreview/ImageContent.swift.
-    The WinUI app drives it; the tests drive it directly.
+    Window models without UI. Images (M3): document with named undo/redo and lossless saving, tools, viewport math and
+    the canvas interaction state machine of macos/Sources/OpenPreview/ImageContent.swift. PDF (M6, in Pdf/): the same for
+    PDFContent.swift and PDFContainer.swift, on top of OpenPreview.Pdf. The WinUI app drives them; the tests drive them
+    directly.
   -->
   <PropertyGroup>
     <TargetFramework>$(OpenPreviewTfm)</TargetFramework>
@@ -12,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PreviewCore\PreviewCore.csproj" />
+    <ProjectReference Include="..\OpenPreview.Pdf\OpenPreview.Pdf.csproj" />
   </ItemGroup>
 
   <ItemGroup>

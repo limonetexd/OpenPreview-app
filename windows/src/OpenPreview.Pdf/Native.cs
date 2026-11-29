@@ -64,6 +64,21 @@ internal static unsafe partial class Native
         public nint Uri;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WidgetInfo
+    {
+        public int Id;
+        public int Type;
+        public fixed float Rect[4];
+        public int FieldFlags;
+        public int Checked;
+        public int MaxLength;
+        public int Quadding;
+        public float FontSize;
+        public int OptionCount;
+        public int SelectedCount;
+    }
+
     [LibraryImport(Dll)] internal static partial nint opdf_create();
     [LibraryImport(Dll)] internal static partial nint opdf_error(nint o);
     [LibraryImport(Dll)] internal static partial void opdf_free(nint o, void* p);
@@ -81,6 +96,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int opdf_set_info(nint o, nint doc, string key, string? value);
 
+    [LibraryImport(Dll)] internal static partial int opdf_version(nint o, nint doc, out int version);
     [LibraryImport(Dll)] internal static partial int opdf_page_count(nint o, nint doc, out int count);
     [LibraryImport(Dll)] internal static partial int opdf_page_get_info(nint o, nint doc, int page, out PageInfo info);
     [LibraryImport(Dll)] internal static partial int opdf_page_label(nint o, nint doc, int page, out nint label);
@@ -91,6 +107,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)]
     internal static partial int opdf_page_insert_image(nint o, nint doc, int at, byte* rgba, int w, int h, float width, float height);
     [LibraryImport(Dll)] internal static partial int opdf_page_graft(nint o, nint dst, int at, nint src, int from);
+    [LibraryImport(Dll)] internal static partial int opdf_page_set_crop(nint o, nint doc, int page, float* rect);
 
     [LibraryImport(Dll)]
     internal static partial int opdf_render(nint o, nint doc, int page, float scale, int x, int y, int w, int h, int flags,
@@ -130,6 +147,21 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int opdf_annot_set_modified(nint o, nint doc, int page, int id, long seconds);
     [LibraryImport(Dll)] internal static partial int opdf_annot_delete(nint o, nint doc, int page, int id, out int index);
     [LibraryImport(Dll)] internal static partial int opdf_annot_restore(nint o, nint doc, int page, int id, int index);
+
+    [LibraryImport(Dll)]
+    internal static partial int opdf_annot_render(nint o, nint doc, int page, int id, float scale, out int x, out int y,
+        out int w, out int h, out byte* bgra);
+
+    [LibraryImport(Dll)] internal static partial int opdf_widget_ids(nint o, nint doc, int page, out int* ids, out int count);
+    [LibraryImport(Dll)] internal static partial int opdf_widget_get(nint o, nint doc, int page, int id, out WidgetInfo info);
+    [LibraryImport(Dll)]
+    internal static partial int opdf_widget_get_string(nint o, nint doc, int page, int id, int which, int index, out nint value);
+    [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int opdf_widget_set_text(nint o, nint doc, int page, int id, string value);
+    [LibraryImport(Dll)] internal static partial int opdf_widget_toggle(nint o, nint doc, int page, int id);
+    [LibraryImport(Dll)] internal static partial int opdf_widget_set_choice(nint o, nint doc, int page, int id, int n, byte** values);
+    [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int opdf_widget_set_button_value(nint o, nint doc, int page, int id, string value);
 
     [LibraryImport(Dll)] internal static partial int opdf_annot_set_redaction_appearance(nint o, nint doc, int page, int id);
     [LibraryImport(Dll)] internal static partial int opdf_redact_page(nint o, nint doc, int page);

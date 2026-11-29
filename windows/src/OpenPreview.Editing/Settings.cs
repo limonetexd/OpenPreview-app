@@ -74,8 +74,15 @@ public sealed class Prefs(ISettingsStore store)
     public const string WindowBackground = "PVGeneralWindowBackgroundColor_v4";
     public const string OpensNewWindowPerDocument = "PVImageOpensNewWindowPerDocument";
     public const string RespectDpiForScaleKey = "PVImageRespectDPIForScaleMode";
-    public const string UserName = "PVGeneralUserName";
-    public const string UseUserName = "PVGeneralUseUserName";
+    public const string UserNameKey = "PVGeneralUserName";
+    public const string UseUserNameKey = "PVGeneralUseUserName";
+    public const string PdfDefaultPageViewModeKey = "kPVPDFDefaultPageViewModeOption"; // 0 auto, 1 scroll, 2 single, 3 two
+    public const string PdfRememberPageKey = "kPVPDFRememberPageOption";
+    public const string PdfLogicalPagesKey = "kPVPDFLogicalPagesOption";
+    public const string PdfRespectScreenDpiKey = "PVPDFRespectScreenDPIForScale";
+    public const string SuppressRedactionAlertKey = "PVPDFSupressPDFRedactionAlertKey";
+    public const string ViewStates = "OPViewState";
+    public const string Bookmarks = "OPBookmarks";
     public const string ShowImageBackgroundKey = "PVShowImageBackground";
     public const string Signatures = "OPSignatures";
 
@@ -99,6 +106,44 @@ public sealed class Prefs(ISettingsStore store)
 
     /// <summary>Settings › Images "Open each file in its own window" (default off: groups open in one window, M7).</summary>
     public bool OpenEachFileInOwnWindow { get => GetBool(OpensNewWindowPerDocument, false); set => SetBool(OpensNewWindowPerDocument, value); }
+
+    private int GetInt(string key, int fallback) => Store.Get(key) is JsonValue v && v.TryGetValue(out int i) ? i : fallback;
+
+    private void SetValue(string key, JsonNode? value)
+    {
+        Store.Set(key, value);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    // MARK: PDF (Settings › PDF in Panels.swift)
+
+    /// <summary>"Opening for the first time": 0 automatically, 1 continuous scroll, 2 single page, 3 two pages.</summary>
+    public int PdfDefaultPageViewMode { get => GetInt(PdfDefaultPageViewModeKey, 0); set => SetValue(PdfDefaultPageViewModeKey, JsonValue.Create(value)); }
+
+    /// <summary>"Start on the last viewed page" (default on).</summary>
+    public bool PdfRememberPage { get => GetBool(PdfRememberPageKey, true); set => SetBool(PdfRememberPageKey, value); }
+
+    /// <summary>"Use logical page numbers" in the window subtitle.</summary>
+    public bool PdfLogicalPages { get => GetBool(PdfLogicalPagesKey, false); set => SetBool(PdfLogicalPagesKey, value); }
+
+    /// <summary>"Size on screen equals size on printout" for PDF (default off: 1 point is 1 view point).</summary>
+    public bool PdfRespectScreenDpi { get => GetBool(PdfRespectScreenDpiKey, false); set => SetBool(PdfRespectScreenDpiKey, value); }
+
+    /// <summary>"Don't show this again" of the first-redaction warning.</summary>
+    public bool SuppressRedactionAlert { get => GetBool(SuppressRedactionAlertKey, false); set => SetBool(SuppressRedactionAlertKey, value); }
+
+    /// <summary>"Add name to annotations" (default off).</summary>
+    public bool UseUserName { get => GetBool(UseUserNameKey, false); set => SetBool(UseUserNameKey, value); }
+
+    /// <summary>The name added to annotations; the Windows account name until changed (NSFullUserName on macOS).</summary>
+    public string UserName
+    {
+        get => Store.Get(UserNameKey) is JsonValue v && v.TryGetValue(out string? s) ? s! : Environment.UserName;
+        set => SetValue(UserNameKey, JsonValue.Create(value));
+    }
+
+    /// <summary>Author for new annotations, or null when no name may be written (Prefs.annotationAuthor).</summary>
+    public string? AnnotationAuthor => UseUserName && UserName.Trim() is { Length: > 0 } n ? n : null;
 
     /// <summary>Settings › Window background; null = the system window background.</summary>
     public RGBAColor? BackgroundColor

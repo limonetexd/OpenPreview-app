@@ -116,6 +116,13 @@ public sealed partial class PdfDocument : IDisposable
     /// <summary>Sets an /Info entry; null or empty removes it.</summary>
     public void SetInfo(string key, string? value) => Run((o, d) => Check(o, Native.opdf_set_info(o, d, key, value)));
 
+    /// <summary>The PDF version (header, or the catalog's /Version when later).</summary>
+    public (int Major, int Minor) Version => Run((o, d) =>
+    {
+        Check(o, Native.opdf_version(o, d, out var version));
+        return (version / 10, version % 10);
+    });
+
     // ---------------------------------------------------------------- pages
 
     public int PageCount => Run((o, d) =>
@@ -139,7 +146,7 @@ public sealed partial class PdfDocument : IDisposable
         });
     }
 
-    /// <summary>Logical page number ("iv", "12"); empty when the document defines none.</summary>
+    /// <summary>Logical page number ("iv", "12"); empty when the document has no page labels.</summary>
     public string PageLabel(int page)
     {
         CheckPage(page);
@@ -155,6 +162,25 @@ public sealed partial class PdfDocument : IDisposable
     {
         CheckPage(page);
         Run((o, d) => Check(o, Native.opdf_page_rotate(o, d, page, degrees)));
+    }
+
+    /// <summary>Sets the page's /CropBox (user space); null removes it.</summary>
+    public unsafe void SetCropBox(int page, RectD? box)
+    {
+        CheckPage(page);
+        Run((o, d) =>
+        {
+            if (box is { } b)
+            {
+                var r = b.Standardized();
+                float* rect = stackalloc float[4] { (float)r.MinX, (float)r.MinY, (float)r.MaxX, (float)r.MaxY };
+                Check(o, Native.opdf_page_set_crop(o, d, page, rect));
+            }
+            else
+            {
+                Check(o, Native.opdf_page_set_crop(o, d, page, null));
+            }
+        });
     }
 
     /// <summary>Removes a page, keeping it to restore. The last page can't be removed.</summary>
@@ -248,6 +274,56 @@ public sealed partial class PdfDocument : IDisposable
                 Check(o, Native.opdf_render(o, d, page, (float)scale, x, y, width, height, flags, s, skip.Length, p));
         });
         output.CopyTo(bgra);
+    }
+
+    /// <summary>Like <see cref="RenderBgra"/> without blocking the caller (page tiles on screen).</summary>
+    public async Task<byte[]> RenderTileAsync(int page, double scale, int x, int y, int width, int height,
+        PdfRenderOptions options)
+    {
+        if (width <= 0 || height <= 0) throw new ArgumentException("Empty tile.", nameof(width));
+        bool added = false;
+        handle.DangerousAddRef(ref added); // keeps the document open until the tile is drawn
+        return await DrawTile(page, scale, x, y, width, height, options).ConfigureAwait(false);
+    }
+
+    private Task<byte[]> DrawTile(int page, double scale, int x, int y, int width, int height, PdfRenderOptions options)
+    {
+        int flags = (options.Annotations ? 1 : 0) | (options.BlackRedactions ? 2 : 0);
+        var skip = options.Skip.ToArray();
+        return MuPdfThread.Shared.RunAsync(o =>
+        {
+            try
+            {
+                return Draw(o, handle.DangerousGetHandle(), page, (float)scale, x, y, width, height, flags, skip);
+            }
+            finally
+            {
+                handle.DangerousRelease();
+            }
+        });
+    }
+
+    private static unsafe byte[] Draw(nint o, nint d, int page, float scale, int x, int y, int width, int height, int flags,
+        int[] skip)
+    {
+        var output = new byte[checked(width * height * 4)];
+        fixed (byte* p = output)
+        fixed (int* s = skip)
+            Check(o, Native.opdf_render(o, d, page, scale, x, y, width, height, flags, s, skip.Length, p));
+        return output;
+    }
+
+    /// <summary>One annotation alone, as it is drawn on the page at <paramref name="scale"/> pixels per point.</summary>
+    public unsafe PdfSprite RenderAnnotation(int page, int id, double scale)
+    {
+        CheckPage(page);
+        return Run((o, d) =>
+        {
+            Check(o, Native.opdf_annot_render(o, d, page, id, (float)scale, out int x, out int y, out int w, out int h, out var data));
+            var bgra = new ReadOnlySpan<byte>(data, checked(w * h * 4)).ToArray();
+            Native.opdf_free(o, data);
+            return new PdfSprite(bgra, x, y, w, h);
+        });
     }
 
     /// <summary>The displayed page (crop box, rotated) at <paramref name="scale"/> pixels per point, on white.</summary>

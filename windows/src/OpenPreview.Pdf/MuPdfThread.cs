@@ -63,6 +63,18 @@ internal sealed class MuPdfThread
 
     internal void Run(Action<nint> call) => Run(o => { call(o); return true; });
 
+    /// <summary>Queues work without blocking; continuations run off the MuPDF thread.</summary>
+    internal Task<T> RunAsync<T>(Func<nint, T> call)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.Add(() =>
+        {
+            try { done.SetResult(Call(call)); }
+            catch (Exception e) { done.SetException(e); }
+        });
+        return done.Task;
+    }
+
     /// <summary>Queues clean-up without waiting (used from finalizers).</summary>
     internal void Post(Action<nint> call) => queue.Add(() =>
     {

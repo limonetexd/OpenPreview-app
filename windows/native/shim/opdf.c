@@ -26,10 +26,23 @@ enum { OPDF_ANNOTATIONS = 1, OPDF_BLACK_REDACTIONS = 2 };
 /* opdf_annot_get_string / set_string keys */
 enum { OPDF_CONTENTS = 0, OPDF_AUTHOR = 1, OPDF_ICON = 2, OPDF_FONT = 3, OPDF_SUBJECT = 4 };
 
+/* Display lists of recently drawn pages, so tiles don't parse the page again. */
+#define OPDF_CACHE 16
+
+typedef struct
+{
+	pdf_document *doc;
+	int num; /* page object number */
+	fz_display_list *list;
+	unsigned int used;
+} opdf_cached;
+
 typedef struct
 {
 	fz_context *ctx;
 	char error[1024];
+	opdf_cached cache[OPDF_CACHE];
+	unsigned int clock;
 } opdf;
 
 typedef struct
@@ -103,6 +116,18 @@ static int failed(opdf *o, const char *message)
 	return OPDF_ERROR;
 }
 
+/* doc == NULL forgets everything; num < 0 forgets every page of doc. */
+static void forget_pages(opdf *o, pdf_document *doc, int num)
+{
+	int i;
+	for (i = 0; i < OPDF_CACHE; i++)
+		if (o->cache[i].list && (doc == NULL || (o->cache[i].doc == doc && (num < 0 || o->cache[i].num == num))))
+		{
+			fz_drop_display_list(o->ctx, o->cache[i].list);
+			memset(&o->cache[i], 0, sizeof o->cache[i]);
+		}
+}
+
 /* Variadic so that bodies may contain commas. */
 #define GUARD(o, ...) \
 	fz_context *ctx = (o)->ctx; \
@@ -132,6 +157,7 @@ API void opdf_destroy(opdf *o)
 {
 	if (!o)
 		return;
+	forget_pages(o, NULL, -1);
 	fz_drop_context(o->ctx);
 	free(o);
 }
@@ -191,7 +217,11 @@ API int opdf_new_document(opdf *o, pdf_document **out)
 	GUARD(o, *out = pdf_create_document(ctx))
 }
 
-API void opdf_close(opdf *o, pdf_document *doc) { pdf_drop_document(o->ctx, doc); }
+API void opdf_close(opdf *o, pdf_document *doc)
+{
+	forget_pages(o, doc, -1);
+	pdf_drop_document(o->ctx, doc);
+}
 
 /* ---------------------------------------------------------------- security and metadata */
 
@@ -235,8 +265,7 @@ API int opdf_get_info(opdf *o, pdf_document *doc, const char *key, char **value)
 API int opdf_set_info(opdf *o, pdf_document *doc, const char *key, const char *value)
 {
 	GUARD(o,
-		pdf_obj *trailer = pdf_trailer(ctx, doc);
-		pdf_obj *info = pdf_dict_get(ctx, trailer, PDF_NAME(Info));
+		pdf_obj *info = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Info));
 		if (!value || !value[0])
 		{
 			if (info)
@@ -246,15 +275,22 @@ API int opdf_set_info(opdf *o, pdf_document *doc, const char *key, const char *v
 		{
 			if (!info)
 			{
-				info = pdf_add_new_dict(ctx, doc, 4);
-				pdf_dict_put_drop(ctx, trailer, PDF_NAME(Info), info);
-				info = pdf_dict_get(ctx, trailer, PDF_NAME(Info));
+				/* Adding an object can start a new xref section with a copy of the trailer: fetch it after. */
+				pdf_obj *added = pdf_add_new_dict(ctx, doc, 4);
+				pdf_dict_put_drop(ctx, pdf_trailer(ctx, doc), PDF_NAME(Info), added);
+				info = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Info));
 			}
 			pdf_dict_puts_drop(ctx, info, key, pdf_new_text_string(ctx, value));
 		})
 }
 
 /* ---------------------------------------------------------------- pages */
+
+/* 10 * major + minor (17 = PDF 1.7), from the header or the catalog's /Version. */
+API int opdf_version(opdf *o, pdf_document *doc, int *version)
+{
+	GUARD(o, *version = pdf_version(ctx, doc))
+}
 
 API int opdf_page_count(opdf *o, pdf_document *doc, int *count)
 {
@@ -291,13 +327,15 @@ API int opdf_page_get_info(opdf *o, pdf_document *doc, int number, opdf_page_inf
 		out->height = (rotate % 180) ? crop.x1 - crop.x0 : crop.y1 - crop.y0)
 }
 
+/* Empty when the document has no /PageLabels (pdf_page_label would then give the page number). */
 API int opdf_page_label(opdf *o, pdf_document *doc, int number, char **label)
 {
 	char buf[256];
 	*label = NULL;
 	GUARD(o,
 		buf[0] = 0;
-		pdf_page_label(ctx, doc, number, buf, sizeof buf);
+		if (pdf_dict_getp(ctx, pdf_trailer(ctx, doc), "Root/PageLabels"))
+			pdf_page_label(ctx, doc, number, buf, sizeof buf);
 		*label = fz_strdup(ctx, buf))
 }
 
@@ -306,7 +344,21 @@ API int opdf_page_rotate(opdf *o, pdf_document *doc, int number, int degrees)
 	GUARD(o,
 		pdf_obj *page = pdf_lookup_page_obj(ctx, doc, number);
 		int rotate = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, page, PDF_NAME(Rotate))) + degrees;
-		pdf_dict_put_int(ctx, page, PDF_NAME(Rotate), ((rotate % 360) + 360) % 360))
+		pdf_dict_put_int(ctx, page, PDF_NAME(Rotate), ((rotate % 360) + 360) % 360);
+		forget_pages(o, doc, pdf_to_num(ctx, page)))
+}
+
+/* Sets /CropBox (user space); r == NULL removes the page's own entry. */
+API int opdf_page_set_crop(opdf *o, pdf_document *doc, int number, const float *r)
+{
+	GUARD(o,
+		pdf_obj *page = pdf_lookup_page_obj(ctx, doc, number);
+		if (r)
+			pdf_dict_put_rect(ctx, page, PDF_NAME(CropBox),
+				fz_make_rect(fz_min(r[0], r[2]), fz_min(r[1], r[3]), fz_max(r[0], r[2]), fz_max(r[1], r[3])));
+		else
+			pdf_dict_del(ctx, page, PDF_NAME(CropBox));
+		forget_pages(o, doc, pdf_to_num(ctx, page)))
 }
 
 /* Takes the page out of the page tree and returns its object number so it can be put back (undo, move). */
@@ -537,6 +589,54 @@ static int skipped(int id, const int *skip, int nskip)
 	return 0;
 }
 
+/* The page content as a display list (annotations and form fields are drawn separately each time). The cache keeps
+ * its own reference; the caller drops the returned one. */
+static fz_display_list *page_list(fz_context *ctx, opdf *o, pdf_document *doc, pdf_page *page)
+{
+	int num = pdf_to_num(ctx, page->obj);
+	int i, slot = 0;
+	fz_display_list *list = NULL;
+	fz_device *dev = NULL;
+
+	for (i = 0; i < OPDF_CACHE; i++)
+		if (o->cache[i].list && o->cache[i].doc == doc && o->cache[i].num == num)
+		{
+			o->cache[i].used = ++o->clock;
+			return fz_keep_display_list(ctx, o->cache[i].list);
+		}
+
+	fz_var(list);
+	fz_var(dev);
+	fz_try(ctx)
+	{
+		list = fz_new_display_list(ctx, fz_bound_page(ctx, (fz_page *)page));
+		dev = fz_new_list_device(ctx, list);
+		pdf_run_page_contents(ctx, page, dev, fz_identity, NULL);
+		fz_close_device(ctx, dev);
+	}
+	fz_always(ctx)
+		fz_drop_device(ctx, dev);
+	fz_catch(ctx)
+	{
+		fz_drop_display_list(ctx, list);
+		fz_rethrow(ctx);
+	}
+
+	if (num > 0)
+	{
+		/* An empty slot, else the least recently used. */
+		for (i = 1; i < OPDF_CACHE && o->cache[slot].list; i++)
+			if (!o->cache[i].list || o->cache[i].used < o->cache[slot].used)
+				slot = i;
+		fz_drop_display_list(ctx, o->cache[slot].list);
+		o->cache[slot].doc = doc;
+		o->cache[slot].num = num;
+		o->cache[slot].list = fz_keep_display_list(ctx, list);
+		o->cache[slot].used = ++o->clock;
+	}
+	return list;
+}
+
 static void fill_black(fz_context *ctx, fz_device *dev, pdf_annot *annot, fz_matrix ctm)
 {
 	float black[1] = { 0 };
@@ -575,20 +675,23 @@ API int opdf_render(opdf *o, pdf_document *doc, int number, float scale, int x, 
 	pdf_page *page = NULL;
 	fz_pixmap *pix = NULL;
 	fz_device *dev = NULL;
+	fz_display_list *list = NULL;
 
 	fz_var(page);
 	fz_var(pix);
 	fz_var(dev);
+	fz_var(list);
 	fz_try(ctx)
 	{
 		fz_matrix m = fz_scale(scale, scale);
 		page = pdf_load_page(ctx, doc, number);
+		list = page_list(ctx, o, doc, page);
 		pix = fz_new_pixmap_with_data(ctx, fz_device_bgr(ctx), w, h, NULL, 1, w * 4, bgra);
 		pix->x = x;
 		pix->y = y;
 		fz_clear_pixmap_with_value(ctx, pix, 0xff);
 		dev = fz_new_draw_device(ctx, fz_identity, pix);
-		pdf_run_page_contents(ctx, page, dev, m, NULL);
+		fz_run_display_list(ctx, list, dev, m, fz_make_rect((float)x, (float)y, (float)(x + w), (float)(y + h)), NULL);
 		if (flags & OPDF_ANNOTATIONS)
 		{
 			pdf_annot *a;
@@ -602,7 +705,8 @@ API int opdf_render(opdf *o, pdf_document *doc, int number, float scale, int x, 
 					pdf_run_annot(ctx, a, dev, m, NULL);
 			}
 			for (a = pdf_first_widget(ctx, page); a; a = pdf_next_widget(ctx, a))
-				pdf_run_annot(ctx, a, dev, m, NULL);
+				if (!skipped(pdf_to_num(ctx, pdf_annot_obj(ctx, a)), skip, nskip))
+					pdf_run_annot(ctx, a, dev, m, NULL);
 		}
 		fz_close_device(ctx, dev);
 	}
@@ -610,6 +714,7 @@ API int opdf_render(opdf *o, pdf_document *doc, int number, float scale, int x, 
 	{
 		fz_drop_device(ctx, dev);
 		fz_drop_pixmap(ctx, pix);
+		fz_drop_display_list(ctx, list);
 		fz_drop_page(ctx, (fz_page *)page);
 	}
 	fz_catch(ctx)
@@ -617,12 +722,31 @@ API int opdf_render(opdf *o, pdf_document *doc, int number, float scale, int x, 
 	return OPDF_OK;
 }
 
-/* Everything in the content stream, including text a clipping path hides (inferred: Preview's search is unchecked). */
+/* Everything in the page content, including text a clipping path hides (inferred: Preview's search is unchecked).
+ * Annotation and form field text is left out, as in PDFKit's page text (inferred). */
 static fz_stext_page *page_text(fz_context *ctx, pdf_page *page)
 {
 	fz_stext_options opts;
+	fz_stext_page *text = NULL;
+	fz_device *dev = NULL;
 	memset(&opts, 0, sizeof opts);
-	return fz_new_stext_page_from_page(ctx, (fz_page *)page, &opts);
+	fz_var(text);
+	fz_var(dev);
+	fz_try(ctx)
+	{
+		text = fz_new_stext_page(ctx, fz_bound_page(ctx, (fz_page *)page));
+		dev = fz_new_stext_device(ctx, text, &opts);
+		pdf_run_page_contents(ctx, page, dev, fz_identity, NULL);
+		fz_close_device(ctx, dev);
+	}
+	fz_always(ctx)
+		fz_drop_device(ctx, dev);
+	fz_catch(ctx)
+	{
+		fz_drop_stext_page(ctx, text);
+		fz_rethrow(ctx);
+	}
+	return text;
 }
 
 static void put_point(fz_matrix to_pdf, fz_point p, float *out)
@@ -1154,14 +1278,17 @@ API int opdf_annot_set_rect(opdf *o, pdf_document *doc, int number, int id, cons
 		pdf_dirty_annot(ctx, annot))
 }
 
+/* n == 0 removes the colour; MuPDF still wants a pointer. */
+static const float no_color[1] = { 0 };
+
 API int opdf_annot_set_color(opdf *o, pdf_document *doc, int number, int id, int n, const float *color)
 {
-	EDIT_ANNOT(o, doc, number, id, pdf_set_annot_color(ctx, annot, n, color))
+	EDIT_ANNOT(o, doc, number, id, pdf_set_annot_color(ctx, annot, n, color ? color : no_color))
 }
 
 API int opdf_annot_set_interior_color(opdf *o, pdf_document *doc, int number, int id, int n, const float *color)
 {
-	EDIT_ANNOT(o, doc, number, id, pdf_set_annot_interior_color(ctx, annot, n, color))
+	EDIT_ANNOT(o, doc, number, id, pdf_set_annot_interior_color(ctx, annot, n, color ? color : no_color))
 }
 
 API int opdf_annot_set_border_width(opdf *o, pdf_document *doc, int number, int id, float width)
@@ -1297,6 +1424,244 @@ API int opdf_annot_restore(opdf *o, pdf_document *doc, int number, int id, int i
 	return OPDF_OK;
 }
 
+/* One annotation alone at `scale` pixels per point, premultiplied BGRA (free with opdf_free); (x, y) is its top-left
+ * in the page image at that scale. */
+API int opdf_annot_render(opdf *o, pdf_document *doc, int number, int id, float scale, int *x, int *y, int *w, int *h,
+	unsigned char **bgra)
+{
+	fz_context *ctx = o->ctx;
+	pdf_page *page = NULL;
+	fz_pixmap *pix = NULL;
+	fz_device *dev = NULL;
+
+	*x = *y = *w = *h = 0;
+	*bgra = NULL;
+	fz_var(page);
+	fz_var(pix);
+	fz_var(dev);
+	fz_try(ctx)
+	{
+		pdf_annot *annot;
+		fz_matrix m = fz_scale(scale, scale);
+		fz_irect box;
+		int row, width, height;
+		page = load_page_for_annotations(ctx, doc, number);
+		annot = find_annot(ctx, page, id);
+		box = fz_round_rect(fz_transform_rect(pdf_bound_annot(ctx, annot), m));
+		width = box.x1 - box.x0;
+		height = box.y1 - box.y0;
+		if (width <= 0 || height <= 0 || (int64_t)width * height > 16 * 1024 * 1024)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "The annotation can't be drawn at this size.");
+		pix = fz_new_pixmap_with_bbox(ctx, fz_device_bgr(ctx), box, NULL, 1);
+		fz_clear_pixmap(ctx, pix);
+		dev = fz_new_draw_device(ctx, fz_identity, pix);
+		if (pdf_annot_type(ctx, annot) == PDF_ANNOT_REDACT)
+			fill_black(ctx, dev, annot, m);
+		else
+			pdf_run_annot(ctx, annot, dev, m, NULL);
+		fz_close_device(ctx, dev);
+		*bgra = fz_malloc(ctx, (size_t)width * height * 4);
+		for (row = 0; row < height; row++)
+			memcpy(*bgra + (size_t)row * width * 4, pix->samples + (size_t)row * pix->stride, (size_t)width * 4);
+		*x = box.x0;
+		*y = box.y0;
+		*w = width;
+		*h = height;
+	}
+	fz_always(ctx)
+	{
+		fz_drop_device(ctx, dev);
+		fz_drop_pixmap(ctx, pix);
+		fz_drop_page(ctx, (fz_page *)page);
+	}
+	fz_catch(ctx)
+		return caught(o);
+	return OPDF_OK;
+}
+
+/* ---------------------------------------------------------------- form fields (no JavaScript is ever run) */
+
+enum { OPDF_FIELD_NAME = 0, OPDF_FIELD_VALUE = 1, OPDF_FIELD_OPTION = 2, OPDF_FIELD_EXPORT = 3, OPDF_FIELD_LABEL = 4,
+	OPDF_FIELD_SELECTED = 5 };
+
+typedef struct
+{
+	int32_t id;
+	int32_t type; /* pdf_widget_type */
+	float rect[4];
+	int32_t field_flags;
+	int32_t checked;
+	int32_t max_len;
+	int32_t quadding;
+	float font_size;
+	int32_t option_count;
+	int32_t selected_count;
+} opdf_widget_info;
+
+static pdf_annot *find_widget(fz_context *ctx, pdf_page *page, int id)
+{
+	pdf_annot *w;
+	for (w = pdf_first_widget(ctx, page); w; w = pdf_next_widget(ctx, w))
+		if (pdf_to_num(ctx, pdf_annot_obj(ctx, w)) == id)
+			return w;
+	fz_throw(ctx, FZ_ERROR_ARGUMENT, "No such form field.");
+}
+
+#define WITH_WIDGET(o, doc, number, id, ...) 	fz_context *ctx = (o)->ctx; 	pdf_page *page = NULL; 	fz_var(page); 	fz_try(ctx) 	{ 		pdf_annot *widget; 		page = load_page_for_annotations(ctx, doc, number); 		widget = find_widget(ctx, page, id); 		__VA_ARGS__; 	} 	fz_always(ctx) 		fz_drop_page(ctx, (fz_page *)page); 	fz_catch(ctx) 		return caught(o); 	return OPDF_OK;
+
+static int is_choice(int type)
+{
+	return type == PDF_WIDGET_TYPE_COMBOBOX || type == PDF_WIDGET_TYPE_LISTBOX;
+}
+
+API int opdf_widget_ids(opdf *o, pdf_document *doc, int number, int **ids, int *count)
+{
+	fz_context *ctx = o->ctx;
+	pdf_page *page = NULL;
+
+	*ids = NULL;
+	*count = 0;
+	fz_var(page);
+	fz_try(ctx)
+	{
+		pdf_annot *w;
+		int n = 0, i = 0;
+		page = load_page_for_annotations(ctx, doc, number);
+		for (w = pdf_first_widget(ctx, page); w; w = pdf_next_widget(ctx, w))
+			n++;
+		*ids = fz_malloc(ctx, (n + 1) * sizeof(int));
+		for (w = pdf_first_widget(ctx, page); w; w = pdf_next_widget(ctx, w))
+			(*ids)[i++] = pdf_to_num(ctx, pdf_annot_obj(ctx, w));
+		*count = n;
+	}
+	fz_always(ctx)
+		fz_drop_page(ctx, (fz_page *)page);
+	fz_catch(ctx)
+		return caught(o);
+	return OPDF_OK;
+}
+
+API int opdf_widget_get(opdf *o, pdf_document *doc, int number, int id, opdf_widget_info *info)
+{
+	memset(info, 0, sizeof *info);
+	WITH_WIDGET(o, doc, number, id,
+		pdf_obj *obj = pdf_annot_obj(ctx, widget);
+		pdf_obj *as = pdf_dict_get(ctx, obj, PDF_NAME(AS));
+		const char *da = pdf_to_str_buf(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(DA)));
+		pdf_obj *v = pdf_dict_get_inheritable(ctx, obj, PDF_NAME(V));
+		info->id = id;
+		info->type = pdf_widget_type(ctx, widget);
+		put_rect(info->rect, pdf_to_rect(ctx, pdf_dict_get(ctx, obj, PDF_NAME(Rect))));
+		info->field_flags = pdf_field_flags(ctx, obj);
+		info->checked = (info->type == PDF_WIDGET_TYPE_CHECKBOX || info->type == PDF_WIDGET_TYPE_RADIOBUTTON)
+			&& pdf_is_name(ctx, as) && !pdf_name_eq(ctx, as, PDF_NAME(Off));
+		info->max_len = info->type == PDF_WIDGET_TYPE_TEXT ? pdf_text_widget_max_len(ctx, widget) : 0;
+		info->quadding = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(Q)));
+		if (da && *da)
+		{
+			char font[64];
+			float size = 0;
+			float color[4];
+			int n = 0;
+			pdf_parse_default_appearance_unmapped(ctx, da, font, sizeof font, &size, &n, color);
+			info->font_size = size;
+		}
+		if (is_choice(info->type))
+		{
+			info->option_count = pdf_choice_field_option_count(ctx, obj);
+			info->selected_count = pdf_is_array(ctx, v) ? pdf_array_len(ctx, v) : (pdf_is_string(ctx, v) ? 1 : 0);
+		})
+}
+
+API int opdf_widget_get_string(opdf *o, pdf_document *doc, int number, int id, int which, int index, char **value)
+{
+	*value = NULL;
+	WITH_WIDGET(o, doc, number, id,
+		pdf_obj *obj = pdf_annot_obj(ctx, widget);
+		const char *s = NULL;
+		switch (which)
+		{
+		case OPDF_FIELD_NAME:
+			*value = pdf_load_field_name(ctx, obj);
+			break;
+		case OPDF_FIELD_VALUE:
+			s = pdf_field_value(ctx, obj);
+			break;
+		case OPDF_FIELD_OPTION:
+			s = pdf_choice_field_option(ctx, obj, 0, index);
+			break;
+		case OPDF_FIELD_EXPORT:
+			s = pdf_choice_field_option(ctx, obj, 1, index);
+			break;
+		case OPDF_FIELD_LABEL:
+			s = pdf_to_text_string(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(TU)));
+			break;
+		case OPDF_FIELD_SELECTED:
+		{
+			pdf_obj *v = pdf_dict_get_inheritable(ctx, obj, PDF_NAME(V));
+			if (pdf_is_array(ctx, v))
+				v = pdf_array_get(ctx, v, index);
+			s = pdf_to_text_string(ctx, v);
+			break;
+		}
+		}
+		if (!*value)
+			*value = fz_strdup(ctx, s ? s : ""))
+}
+
+API int opdf_widget_set_text(opdf *o, pdf_document *doc, int number, int id, const char *value)
+{
+	WITH_WIDGET(o, doc, number, id,
+		pdf_set_text_field_value(ctx, widget, value ? value : "");
+		pdf_update_page(ctx, page))
+}
+
+API int opdf_widget_toggle(opdf *o, pdf_document *doc, int number, int id)
+{
+	WITH_WIDGET(o, doc, number, id,
+		pdf_toggle_widget(ctx, widget);
+		pdf_update_page(ctx, page))
+}
+
+API int opdf_widget_set_choice(opdf *o, pdf_document *doc, int number, int id, int n, const char **values)
+{
+	WITH_WIDGET(o, doc, number, id,
+		pdf_choice_widget_set_value(ctx, widget, n, values);
+		pdf_update_page(ctx, page))
+}
+
+/* Sets /AS of every widget under `field` to the state if it has that appearance, else Off. */
+static void set_button_states(fz_context *ctx, pdf_obj *field, const char *state, int depth)
+{
+	pdf_obj *kids = pdf_dict_get(ctx, field, PDF_NAME(Kids));
+	if (kids && depth < 32)
+	{
+		int i, n = pdf_array_len(ctx, kids);
+		for (i = 0; i < n; i++)
+			set_button_states(ctx, pdf_array_get(ctx, kids, i), state, depth + 1);
+	}
+	else if (pdf_dict_gets(ctx, pdf_dict_getp(ctx, field, "AP/N"), state))
+		pdf_dict_put_name(ctx, field, PDF_NAME(AS), state);
+	else
+		pdf_dict_put(ctx, field, PDF_NAME(AS), PDF_NAME(Off));
+}
+
+/* Restores a check box or radio group to an earlier field value (undo). MuPDF's pdf_set_field_value would write the
+ * value as a string instead of a name. */
+API int opdf_widget_set_button_value(opdf *o, pdf_document *doc, int number, int id, const char *value)
+{
+	WITH_WIDGET(o, doc, number, id,
+		pdf_obj *head = pdf_annot_obj(ctx, widget);
+		const char *state = value && value[0] ? value : "Off";
+		int depth = 0;
+		while (head && !pdf_dict_get(ctx, head, PDF_NAME(T)) && depth++ < 32)
+			head = pdf_dict_get(ctx, head, PDF_NAME(Parent));
+		if (!head)
+			head = pdf_annot_obj(ctx, widget);
+		pdf_dict_put_name(ctx, head, PDF_NAME(V), state);
+		set_button_states(ctx, head, state, 0))
+}
+
 /* ---------------------------------------------------------------- redaction */
 
 /* The appearance PDFKit writes for a saved redaction: grey 0.65 fill, 0.333 grey 1 pt stroke and an X. */
@@ -1391,6 +1756,7 @@ API int opdf_redact_page(opdf *o, pdf_document *doc, int number)
 		opts.line_art = PDF_REDACT_LINE_ART_REMOVE_IF_COVERED;
 		opts.text = PDF_REDACT_TEXT_REMOVE;
 		page = load_page_for_annotations(ctx, doc, number);
+		forget_pages(o, doc, pdf_to_num(ctx, page->obj));
 		remove_covered_annotations(ctx, page);
 		pdf_redact_page(ctx, doc, page, &opts);
 	}
