@@ -129,21 +129,3 @@ public static class PreviewSizing
         workArea.MinY + Math.Round((workArea.Height - size.Height) / 2), size.Width, size.Height);
 }
 
-/// <summary>The zoom from the file's icon to the window and back (_openWithEffect:). Easing and duration inferred.</summary>
-public static class ZoomTransition
-{
-    public const int DurationMs = 200;
-
-    public static RectD Frame(RectD from, RectD to, double t)
-    {
-        t = Math.Clamp(t, 0, 1);
-        double e = 1 - Math.Pow(1 - t, 3);
-        double Mix(double a, double b) => a + (b - a) * e;
-        return new RectD(Mix(from.MinX, to.MinX), Mix(from.MinY, to.MinY), Mix(from.Width, to.Width),
-            Mix(from.Height, to.Height));
-    }
-
-    /// <summary>Start of the "pop" used when the item has no rectangle on screen.</summary>
-    public static RectD PopSource(RectD to) =>
-        new(to.MidX - to.Width * 0.425, to.MidY - to.Height * 0.425, to.Width * 0.85, to.Height * 0.85);
-}

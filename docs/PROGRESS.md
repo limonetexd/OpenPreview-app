@@ -11,15 +11,14 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M5 — PDF engine (MuPDF) — checks for the user pending (see the M5 log)
 - [x] M6 — PDF window — live mouse/keyboard checks for the user pending (see the M6 log)
 - [x] M7 — Sidebar, documents, grouping, menus — live mouse/keyboard checks for the user pending (see the M7 log)
-- [x] M8 — Spacebar preview (OpenPreview.Peek) — part of the live Explorer checks pending (see the M8 log)
+- [x] M8 — Spacebar preview (OpenPreview.Peek) — checks for the user pending (see the M8 log)
 - [ ] M9 — Explorer integration
 - [ ] M10 — Packaging
 - [ ] M11 — Parity pass
 
 ## Next step
-1. Finish the M8 live checks with PowerToys Peek's Space activation off (see the M8 log).
-2. M9: Explorer preview handler and thumbnail provider (`docs/WINDOWS_PLAN.md`).
-3. Open user checks in the M3–M8 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
+1. M9: Explorer preview handler and thumbnail provider (`docs/WINDOWS_PLAN.md`).
+2. Open user checks in the M3–M8 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
    hidden).
 
 ## Decisions
@@ -69,6 +68,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | Spacebar helper logic in `OpenPreview.Editing/Peek` (tested); `OpenPreview.Peek` is an unpackaged WinUI 3 exe with the watcher (hotkey, WinEvents, tray) on its own thread | A slow preview can never delay releasing Space. |
 | 2026-11-29 | "File list has focus" = DirectUIHWND or SysListView32 directly in SHELLDLL_DefView, no caret, no menu (observed on 26300); UI Automation is checked again at the press | Cheaper and stricter than UIA alone; unknown focus means the key is not taken. |
 | 2026-11-29 | Type-to-select: while the file list has focus, raw input (not a hook) records only the time of the last character key; a Space within 1 s goes to Explorer | RegisterHotKey alone would eat the space in "my file". Goes beyond the plan's design: the user can ask to drop it. |
+| 2026-11-29 | No open or close animation: the preview window is cloaked until drawn and disappears on close | Resizing the WinUI window every frame showed black areas (the user's recording); the user allowed removing it. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -410,48 +410,53 @@ Inferred: autosave delay 15 s; one version per file (the file before the first a
 30 days; none for a PDF with redaction marks; shortcuts mapped Cmd→Ctrl, Option→Alt (on keyboards where AltGr is
 Ctrl+Alt, AltGr+digits outside text boxes also switch the sidebar); Ctrl+Delete = Move to Trash.
 
-### M8 — Spacebar preview (done 2026-11-29, part of the live checks pending)
+### M8 — Spacebar preview (done 2026-11-29, checks for the user pending)
 Tray helper: Space over the file list of Explorer opens a preview (images, PDF, text, video, audio, folders, other types
 through registered preview handlers); spec keys, index sheet, full screen, Open with, Share, Markup, rotate; "Space bar
 preview" and "Start with Windows" (off by default) in the tray menu. Settings in `%LOCALAPPDATA%\OpenPreview\peek.json`.
 
 Verified on the PC:
-- `dotnet test windows/OpenPreview.sln -p:Platform=x64`: PreviewCore.Tests 89, OpenPreview.Editing.Tests 299 (51 new in
+- `dotnet test windows/OpenPreview.sln -p:Platform=x64`: PreviewCore.Tests 89, OpenPreview.Editing.Tests 298 (50 new in
   `PeekTests.cs`, written before the code), OpenPreview.Pdf.Tests 53, OpenPreview.Imaging.Tests 62 passed; 0 failed,
-  0 skipped. x64 build: 0 errors, 1 warning (xUnit2013 in `PdfSupportTests.cs`, there since M6). Helper for ARM64 built,
-  0 warnings (not run).
+  0 skipped. x64 build: 0 errors, 1 warning (xUnit2013 in `PdfSupportTests.cs`, there since M6). Helper for ARM64 built
+  before the changes after the first M8 commit (not run).
 - Screenshot runs of the preview window (no Explorer; checked by eye): JPEG (fit, zoom, rotate, next file, full screen,
   Space closes), PDF (page keys, zoom, Esc), text, video and audio (play; Space does not close the video), multi-page
   TIFF, index sheet, folder card, RTF through Word's preview handler.
-- Live with a real Explorer window (keys injected by a script only while that window or the preview was in front;
-  PowerToys Peek with Space activation was also running):
+- Live with a real Explorer window (keys injected by a script only while that window or the preview was in front):
   - Space registered with the file list focused; free in the rename box, address bar, search box and with Explorer
     minimised (checked from another process).
-  - Space opened the selected JPEG with keyboard focus; Space in the preview closed it and Explorer got the focus back.
-    Space with Explorer focused and a preview open closed it.
-  - "n" then Space was treated as type-to-select and passed on.
-  - CPU: 0.016 s in 5 s with Explorer in front, 0 s otherwise. Working set 76 MB idle, 159 MB after previews.
-- Bugs found and fixed: the zoom timer could be garbage-collected, leaving the window half open; the foreground
-  notification arrives before `GetForegroundWindow` changes, so the key was never taken; store apps showed as
-  "Windows.System.Launcher".
+  - Space opened a focused preview of a JPEG, a PDF, a text file and an MP4 (each at least once); Space or Esc closed it
+    and Explorer got the focus back. Arrows moved Explorer's selection with the preview; reopening after that works.
+  - Two selected files showed "1 of 2"; with nothing selected Space went to Explorer; "n" then Space was treated as
+    type-to-select and passed on.
+  - Idle CPU: 0.016 s in 10 s. Working set 74 MB idle, 159 MB after previews.
+- From the user's screen recording (PowerToys Peek off): the open/close zoom showed a black frame, black areas while
+  the window grew and an empty title bar while it shrank. It was removed (the user allowed that): the window stays
+  cloaked until drawn and disappears on close. The new look was not recorded again.
+- Other bugs found and fixed: the foreground notification arrives before `GetForegroundWindow` changes, so the key was
+  never taken; after arrows no notification came on close and Space was not taken again (re-check on close and a 250 ms
+  timer now); a second preview was not always-on-top; store apps showed as "Windows.System.Launcher".
 
-Not verified: from Explorer — PDF, text and video previews, arrows moving the selection, several selected files, Space
-with nothing selected, the desktop; the tray menu; Share, the Open with menu, Markup, Return; dragging the window; the
-look of the zoom animation; other display scalings and a second monitor.
+Seen, not explained: in later live runs some previews lost the focus to a Chrome window within a second of opening. The PC
+was being used at the time, which fits, but the helper is not ruled out.
+
+Not verified: the desktop; the tray menu; Share, the Open with menu, Markup, Return; dragging the window; other display
+scalings and a second monitor.
 
 Checks for the user:
-- Turn off Space activation in PowerToys Peek (or Peek itself), start the helper and try the list above.
+- Without touching anything else after pressing Space, does the preview always keep the keyboard focus?
 - Type a file name with a space in Explorer; rename a file to a name with spaces.
 - Tray icon: switch the preview off and on; "Start with Windows" and sign in again; Quit.
 
-Not done: slideshow; following Explorer's selection while the preview stays open; app icon on the Open with button; own
-tray icon (stock icon until M10); trim, Visual Look Up. After a click inside a preview-handler document the keys go to the
-handler, so Space and Esc don't close.
+Not done: the zoom from and back to the file's icon (Preview has it; it could return as a DWM thumbnail animation);
+slideshow; following Explorer's selection while the preview stays open; app icon on the Open with button; own tray icon
+(stock icon until M10); trim, Visual Look Up. The first preview after starting the helper takes about a second. After a
+click inside a preview-handler document the keys go to the handler, so Space and Esc don't close.
 
 Inferred: arrows with one file selected browse the folder and move Explorer's selection; moving stops at the ends;
-rotating does not change the file; Space plays/pauses media (spec table); window sizes, 200 ms ease-out zoom, pop when
-there is no icon rectangle or after moving to another item; the window floats above others; PDF fits the width; text
-shows the first 256 KB; HTML and SVG show their source; 1 s type-to-select window.
+rotating does not change the file; Space plays/pauses media (spec table); window sizes; the window floats above others;
+PDF fits the width; text shows the first 256 KB; HTML and SVG show their source; 1 s type-to-select window.
 
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.

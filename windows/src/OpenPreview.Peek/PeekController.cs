@@ -35,7 +35,7 @@ internal sealed class PeekController
     {
         try
         {
-            var (textInput, itemBounds) = Automation.FocusedElement();
+            bool textInput = Automation.FocusTakesText();
             ExplorerView? view = null;
             IReadOnlyList<string> selected = [];
             if (_preview is null && !textInput)
@@ -44,8 +44,7 @@ internal sealed class PeekController
                 selected = view?.SelectedPaths() ?? [];
             }
             var decision = SpaceDecision.Decide(_preview is not null, textInput, selected.Count);
-            Log.Write($"decision: {decision}, selected={selected.Count}, textInput={textInput}, " +
-                $"itemRect={itemBounds is not null}");
+            Log.Write($"decision: {decision}, selected={selected.Count}, textInput={textInput}");
             switch (decision)
             {
                 case SpacePress.PassThrough:
@@ -56,12 +55,13 @@ internal sealed class PeekController
                     break;
                 default:
                     var list = PreviewList.Create(selected, view!.FocusedPath(), view.AllPaths)!;
-                    var preview = new PreviewWindow(list, view, itemBounds, request.Window,
+                    var preview = new PreviewWindow(list, view, request.Window,
                         AppLocator.Find(AppContext.BaseDirectory, File.Exists));
                     preview.Closed += () =>
                     {
                         if (_preview == preview) _preview = null;
                         Log.Write("preview closed");
+                        _watcher.Refresh();
                     };
                     _preview = preview;
                     await preview.ShowAsync();

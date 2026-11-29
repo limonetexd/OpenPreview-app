@@ -25,7 +25,7 @@ internal sealed class SnapshotRun(PeekArguments arguments)
             var files = arguments.Files;
             var list = PreviewList.Create(files, files.Count > 0 ? files[0] : null,
                 files.Count == 1 ? () => Directory.GetFiles(Path.GetDirectoryName(files[0])!).Order().ToList() : null)!;
-            _window = new PreviewWindow(list, null, null, 0, AppLocator.Find(AppContext.BaseDirectory, File.Exists));
+            _window = new PreviewWindow(list, null, 0, AppLocator.Find(AppContext.BaseDirectory, File.Exists));
             _window.Closed += () => _closed = true;
             await _window.ShowAsync();
             await Task.Delay(1500);

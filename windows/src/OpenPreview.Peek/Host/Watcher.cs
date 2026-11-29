@@ -9,8 +9,8 @@ internal sealed record SpaceRequest(nint Window, nint Focus);
 
 /// <summary>
 /// Watches the foreground window and owns the Space hotkey and the tray icon, on its own thread so that a slow preview
-/// can never delay releasing the key. WinEvent notifications (out of context) say when focus may have moved; a 200 ms
-/// timer backs them up while a shell window is in front, and nothing runs at all otherwise.
+/// can never delay releasing the key. WinEvent notifications (out of context) say when focus may have moved; a 250 ms
+/// timer backs them up.
 /// </summary>
 internal sealed class Watcher : IHotkeyHost
 {
@@ -18,7 +18,7 @@ internal sealed class Watcher : IHotkeyHost
     private const int HotkeyId = 1;
     private const nint PollTimer = 1, ResumeTimer = 2;
     private const uint TrayMessage = Native.WM_APP + 1, PassThroughMessage = Native.WM_APP + 2,
-        QuitMessage = Native.WM_APP + 3;
+        QuitMessage = Native.WM_APP + 3, RefreshMessage = Native.WM_APP + 4;
 
     private readonly PeekSettings _settings;
     private readonly StartupRegistration _startup;
@@ -89,7 +89,8 @@ internal sealed class Watcher : IHotkeyHost
                 _eventProc, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
             Tray(0 /* NIM_ADD */);
             Log.Write($"watcher started, enabled={_settings.Enabled}, hook={_foregroundHook != 0}");
-            OnForegroundChanged(Native.GetForegroundWindow());
+            Native.SetTimer(_hwnd, PollTimer, 250, 0);
+            Poll();
             _ready.Set();
             while (Native.GetMessage(out var message, 0, 0, 0) > 0)
             {
@@ -121,7 +122,7 @@ internal sealed class Watcher : IHotkeyHost
 
     /// <summary>
     /// The notification can arrive before GetForegroundWindow reports the new window (observed), so the notified window
-    /// decides: a shell window starts the watch (the timer settles the focus), anything else releases the key at once.
+    /// decides: a shell window starts the watch, anything else releases the key at once. The timer settles the rest.
     /// </summary>
     private void OnForegroundChanged(nint window)
     {
@@ -150,7 +151,6 @@ internal sealed class Watcher : IHotkeyHost
             _focusHooks.Add(Native.SetWinEventHook(Native.EVENT_SYSTEM_MENUSTART, Native.EVENT_SYSTEM_MENUPOPUPEND, 0,
                 _eventProc!, process, 0, Native.WINEVENT_OUTOFCONTEXT));
         }
-        Native.SetTimer(_hwnd, PollTimer, 200, 0);
     }
 
     private void UnhookFocus()
@@ -160,17 +160,20 @@ internal sealed class Watcher : IHotkeyHost
         _hookedProcess = 0;
     }
 
-    /// <summary>The 200 ms backstop while a shell window is (or is becoming) the front one.</summary>
+    /// <summary>
+    /// The 250 ms backstop. A foreground change can come with no notification: after an early one that did not take
+    /// effect (observed when the preview moves Explorer's selection), none is sent when it does happen.
+    /// </summary>
     private void Poll()
     {
         var foreground = Native.GetForegroundWindow();
-        if (!FocusPolicy.IsShellWindow(Native.ClassOf(foreground)))
-        {
-            UnhookFocus();
-            Native.KillTimer(_hwnd, PollTimer);
-        }
+        if (FocusPolicy.IsShellWindow(Native.ClassOf(foreground))) Watch(foreground);
+        else UnhookFocus();
         Evaluate();
     }
+
+    /// <summary>Looks again now (the preview has closed).</summary>
+    public void Refresh() => Native.PostMessage(_hwnd, RefreshMessage, 0, 0);
 
     private static (FocusSnapshot Snapshot, SpaceRequest Windows) Capture()
     {
@@ -199,7 +202,8 @@ internal sealed class Watcher : IHotkeyHost
 
         Report($"front={(FocusPolicy.IsShellWindow(snapshot.ForegroundClass) ? snapshot.ForegroundClass : "other")} " +
             (FocusPolicy.IsShellWindow(snapshot.ForegroundClass)
-                ? $"focus={snapshot.FocusParentClass}>{snapshot.FocusClass} caret={snapshot.HasCaret} " : "") +
+                ? $"focus={snapshot.FocusParentClass}>{snapshot.FocusClass} caret={snapshot.HasCaret} " +
+                    $"menu={snapshot.InMenuOrMove} " : "") +
             $"hotkey={(_hotkey.IsRegistered ? "registered" : "free")}");
     }
 
@@ -319,6 +323,9 @@ internal sealed class Watcher : IHotkeyHost
                 return 0;
             case PassThroughMessage:
                 GiveBack();
+                return 0;
+            case RefreshMessage:
+                Poll();
                 return 0;
             case TrayMessage:
                 if (lParam is Native.WM_RBUTTONUP or Native.WM_LBUTTONUP) ShowMenu();

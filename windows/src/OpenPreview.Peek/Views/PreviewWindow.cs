@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Diagnostics;                                          // ProcessStartInfo
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -22,17 +22,15 @@ namespace OpenPreview.Peek;
 
 /// <summary>
 /// The Quick Look style window (reference/quicklook/quicklook-spec.md): no title bar, centred and sized to its content,
-/// zooming from the file's icon and back, with the spec's keys and toolbar.
+/// with the spec's keys and toolbar.
 /// </summary>
 internal sealed class PreviewWindow
 {
     private readonly Window _window = new();
     private readonly PreviewList _list;
     private readonly ExplorerView? _explorer;
-    private readonly RectD? _itemRect;                             // screen pixels
     private readonly nint _returnTo, _hwnd;
     private readonly string? _appPath;
-    private readonly int _firstIndex;
     private readonly OverlappedPresenter _presenter;
 
     private readonly ContentControl _root = new()
@@ -65,12 +63,10 @@ internal sealed class PreviewWindow
 
     public event Action? Closed;
 
-    public PreviewWindow(PreviewList list, ExplorerView? explorer, Native.RECT? itemRect, nint returnTo, string? appPath)
+    public PreviewWindow(PreviewList list, ExplorerView? explorer, nint returnTo, string? appPath)
     {
         _list = list;
-        _firstIndex = list.Index;
         _explorer = explorer;
-        _itemRect = itemRect is { } r ? new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) : null;
         _returnTo = returnTo;
         _appPath = appPath;
         _hwnd = WindowNative.GetWindowHandle(_window);
@@ -157,27 +153,52 @@ internal sealed class PreviewWindow
         if (_closed) return;
         var natural = load.IsCompletedSuccessfully ? load.Result : null;
 
-        var target = TargetRect(natural);
-        var from = _itemRect ?? ZoomTransition.PopSource(target);
-        Move(from);
+        // A new window is black until XAML draws it, so it stays hidden from the screen until then. There is no
+        // zoom from the icon: resizing the window every frame showed black areas.
+        Cloak(true);
+        Move(TargetRect(natural));
         _window.Activate();
-        if (!Native.SetForegroundWindow(_hwnd)) Log.Write("preview: Windows did not give it the foreground");
-        await AnimateAsync(from, target);
+        await FramesDrawnAsync();
         if (_closed) return;
+        Cloak(false);
+        if (!Native.SetForegroundWindow(_hwnd)) Log.Write("preview: Windows did not give it the foreground");
+        // Set again once shown: on a second window the first setting was seen not to take.
+        _presenter.IsAlwaysOnTop = false;
+        _presenter.IsAlwaysOnTop = true;
         _root.Focus(FocusState.Programmatic);
         PlaceHandler();
 
         if (!load.IsCompleted && await load is { } late && !_closed && !_fullScreen) Move(TargetRect(late));
     }
 
+    private void Cloak(bool hidden)
+    {
+        int value = hidden ? 1 : 0;
+        DwmSetWindowAttribute(_hwnd, 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
+    }
+
+    private static async Task FramesDrawnAsync()
+    {
+        var drawn = new TaskCompletionSource();
+        int frames = 0;
+        void OnRendering(object? sender, object e)
+        {
+            if (++frames == 3) drawn.TrySetResult();
+        }
+        CompositionTarget.Rendering += OnRendering;
+        await Task.WhenAny(drawn.Task, Task.Delay(300));
+        CompositionTarget.Rendering -= OnRendering;
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
     private RectD TargetRect(SizeD? natural)
     {
-        // The monitor of the item, else of the window the user was in.
-        var at = _itemRect is { } r
-            ? new PointInt32((int)r.MidX, (int)r.MidY)
-            : _returnTo != 0 && Native.GetWindowRect(_returnTo, out var w)
-                ? new PointInt32((w.Left + w.Right) / 2, (w.Top + w.Bottom) / 2)
-                : new PointInt32(0, 0);
+        // The monitor of the window the user was in.
+        var at = _returnTo != 0 && Native.GetWindowRect(_returnTo, out var w)
+            ? new PointInt32((w.Left + w.Right) / 2, (w.Top + w.Bottom) / 2)
+            : new PointInt32(0, 0);
         var display = DisplayArea.GetFromPoint(at, DisplayAreaFallback.Primary);
         var work = display.WorkArea;
         double scale = Monitors.ScaleAt(at.X, at.Y);
@@ -190,36 +211,19 @@ internal sealed class PreviewWindow
         (int)Math.Round(r.MinX), (int)Math.Round(r.MinY),
         Math.Max(1, (int)Math.Round(r.Width)), Math.Max(1, (int)Math.Round(r.Height))));
 
-    private async Task AnimateAsync(RectD from, RectD to)
-    {
-        var clock = Stopwatch.StartNew();
-        double progress = 0;
-        while (progress < 1 && !_closed)
-        {
-            await Task.Delay(10);
-            progress = clock.Elapsed.TotalMilliseconds / ZoomTransition.DurationMs;
-            if (!_closed) Move(ZoomTransition.Frame(from, to, progress));
-        }
-    }
-
-    /// <summary>Closes with the reverse zoom and returns to the window the user was in.</summary>
+    /// <summary>Closes and returns to the window the user was in.</summary>
     public async void Close()
     {
         if (_closing || _closed) return;
         _closing = true;
         bool wasFront = Native.GetForegroundWindow() == _hwnd;
-        DisposeContent();
-        if (!_fullScreen)
-        {
-            var position = _window.AppWindow.Position;
-            var size = _window.AppWindow.Size;
-            var now = new RectD(position.X, position.Y, size.Width, size.Height);
-            // Back to the icon it came from; after moving to another item that rectangle is no longer right.
-            await AnimateAsync(now, _itemRect is { } icon && _list.Index == _firstIndex ? icon : ZoomTransition.PopSource(now));
-        }
-        if (_closed) return;
+        // Off the screen at once but still the active window while the focus is handed back: hiding it first (or in the
+        // same moment) lets Windows pick another window to activate.
+        Cloak(true);
         if (wasFront && Native.IsWindow(_returnTo)) Native.SetForegroundWindow(_returnTo);
-        _window.Close();
+        DisposeContent();
+        await Task.Delay(100);
+        if (!_closed) _window.Close();
     }
 
     private void Cleanup()

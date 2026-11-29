@@ -383,20 +383,6 @@ public class PeekLayoutTests
     [Fact]
     public void WindowIsCentredOnTheWorkArea() =>
         Assert.Equal(new RectD(150, 100, 100, 200), PreviewSizing.Centre(new SizeD(100, 200), new RectD(0, 0, 400, 400)));
-
-    [Fact]
-    public void ZoomGoesFromTheIconToTheWindow()
-    {
-        var icon = new RectD(10, 20, 30, 40);
-        var window = new RectD(100, 100, 600, 400);
-        Assert.Equal(icon, ZoomTransition.Frame(icon, window, 0));
-        Assert.Equal(window, ZoomTransition.Frame(icon, window, 1));
-        var mid = ZoomTransition.Frame(icon, window, 0.5);
-        Assert.True(mid.Width > 300 && mid.Width < 600);   // ease-out: past half way
-        var pop = ZoomTransition.PopSource(window);
-        Assert.Equal(window.MidX, pop.MidX, 0.5);
-        Assert.True(pop.Width < window.Width);
-    }
 }
 
 public class PeekSettingsTests
