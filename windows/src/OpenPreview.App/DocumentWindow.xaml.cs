@@ -69,6 +69,7 @@ public sealed partial class DocumentWindow : Window
         Tools.Changed += OnToolChange;
         _signatures.Changed += OnSignaturesChanged;
         AppWindow.Closing += OnClosing;
+        SetUpGroup();
         Activated += (_, e) =>
         {
             RefreshCommands();
@@ -82,10 +83,14 @@ public sealed partial class DocumentWindow : Window
             clipboard.Dispose();
             _signatures.Changed -= OnSignaturesChanged;
             _searching?.Cancel();
+            _autosave.Stop();
             All.Remove(this);
             RetargetPanels(All.LastOrDefault());
-            PdfPane?.Close();
-            Pdf?.Dispose();
+            foreach (var member in _group.Members)
+            {
+                if (_views.TryGetValue(member, out var v) && v is PdfView pdfView) pdfView.Close();
+                member.Pdf?.Dispose();
+            }
             if (All.Count == 0) FloatingPanels.CloseAll();
         };
         All.Add(this);
@@ -138,48 +143,20 @@ public sealed partial class DocumentWindow : Window
         RefreshCommands();
     }
 
-    public void ShowDocument(ImageDocument doc)
-    {
-        Document = doc;
-        doc.TextRasterizer = Win2DTextRasterizer.Shared;
-        Tools.Tool = Tool.RectangularSelection;
-        var view = new ImageView(doc, Tools, _prefs, _signatures);
-        View = view;
-        ContentHost.Children.Clear();
-        ContentHost.Children.Add(view);
-        BuildUi();
-        doc.ContentChanged += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        // The change count moves after the undo action ran, so the "Edited" title is refreshed here too.
-        doc.UndoManager.Changed += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        view.SelectionFinished += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        view.Editor.SelectionChanged += (_, _) => RefreshCommands();
-        view.ViewportChanged += (_, _) => RefreshCommands();
-        view.KeyDown += OnViewKeyDown;
-        view.Loaded += (_, _) => view.Focus(FocusState.Programmatic);
-        UpdateTitle();
-        RefreshCommands();
-        RetargetPanels(this);
-    }
+    public void ShowDocument(ImageDocument doc) => AddMember(new GroupMember(doc));
 
     /// <summary>Title: file name (plus "Edited"); subtitle: "W × H" or "i of n · W × H" (ImageContentController.subtitle).</summary>
     private void UpdateTitle()
     {
-        if (Pdf is { } pdf)
-        {
-            Title = pdf.DisplayName;
-            AppTitleBar.Title = pdf.IsEdited ? $"{pdf.DisplayName} — Edited" : pdf.DisplayName;
-            AppTitleBar.Subtitle = PdfEdit?.Subtitle ?? "";
-            return;
-        }
-        if (Document is not { } doc)
+        if (_group.Current is not { } member)
         {
             Title = AppTitleBar.Title = "OpenPreview";
             AppTitleBar.Subtitle = "";
             return;
         }
-        Title = doc.DisplayName;
-        AppTitleBar.Title = doc.IsEdited ? $"{doc.DisplayName} — Edited" : doc.DisplayName;
-        AppTitleBar.Subtitle = Subtitle(doc);
+        Title = member.DisplayName;
+        AppTitleBar.Title = member.IsEdited ? $"{member.DisplayName} — Edited" : member.DisplayName;
+        AppTitleBar.Subtitle = _group.Subtitle ?? (member.IsPdf ? PdfEdit?.Subtitle ?? "" : Subtitle(member.Image!));
     }
 
     internal static string Subtitle(ImageDocument doc)
@@ -196,7 +173,7 @@ public sealed partial class DocumentWindow : Window
         doc.CurrentIndex = index;
     }
 
-    /// <summary>Page keys for multi-page images (the Go menu arrives with M7).</summary>
+    /// <summary>Page keys for multi-page images.</summary>
     private void OnViewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Handled || Document is not { } doc) return;
@@ -239,6 +216,7 @@ public sealed partial class DocumentWindow : Window
         MarkupBarHost.Child = _markupBar;
 
         AddCommonCommands();
+        AddGroupCommands();
         if (Pdf is not null)
         {
             BuildPdfCommands();
@@ -253,7 +231,7 @@ public sealed partial class DocumentWindow : Window
         }
         else
         {
-            MainMenuBar.Items.Add(Menu("File", Item("openDocument"), Sep(), Item("performClose"), Sep(), Item("showPreferences")));
+            MainMenuBar.Items.Add(Menu("File", [.. FileOpenItems(), Sep(), Item("showPreferences")]));
         }
         RefreshCommands();
     }
@@ -382,7 +360,8 @@ public sealed partial class DocumentWindow : Window
             ViewInput.Beep();
             return;
         }
-        c.Execute();
+        if (ContactSheetShown && c.Id is "zoomIn" or "zoomOut") _contactSheet!.Zoom(c.Id == "zoomIn" ? 1.3 : 1 / 1.3);
+        else c.Execute();
         RefreshCommands();
     }
 
@@ -465,12 +444,13 @@ public sealed partial class DocumentWindow : Window
 
     private void BuildMenu()
     {
-        MainMenuBar.Items.Add(Menu("File", Item("openDocument"), Sep(), Item("performClose"), Item("saveDocument"), Item("saveDocumentAs"), Sep(),
-            Item("exportDocument"), Item("exportAsPDF"), Sep(), Item("showPreferences")));
+        MainMenuBar.Items.Add(Menu("File", [.. FileOpenItems(), Sep(), .. FileSaveItems(), Sep(),
+            Item("exportDocument"), Item("exportAsPDF"), Sep(), Item("printDocument"), Sep(), Item("showPreferences")]));
         MainMenuBar.Items.Add(Menu("Edit", Item("undo"), Item("redo"), Sep(), Item("cut"), Item("copy"), Item("paste"), Item("delete"),
-            Item("selectAll"), Item("invertSelection")));
-        MainMenuBar.Items.Add(Menu("View", Item("toggleImageBackground"), Sep(), Item("zoomToActualSize"), Item("zoomToFit"), Item("zoomIn"),
-            Item("zoomOut"), Item("zoomToSelection"), Sep(), Item("toggleMarkupToolbar")));
+            Item("selectAll"), Item("invertSelection"), Sep(), Item("moveDocumentToTrash")));
+        MainMenuBar.Items.Add(Menu("View", [.. SidebarMenuItems(), Sep(), Item("toggleImageBackground"), Sep(), Item("zoomToActualSize"),
+            Item("zoomToFit"), Item("zoomIn"), Item("zoomOut"), Item("zoomToSelection"), Sep(), Item("toggleMarkupToolbar"), Item("toggleFullScreen")]));
+        MainMenuBar.Items.Add(Menu("Go", [.. GoMenuItems()]));
 
         var signature = new MenuFlyoutSubItem { Text = "Signature" };
         var annotate = new MenuFlyoutSubItem { Text = "Annotate" };
@@ -548,9 +528,7 @@ public sealed partial class DocumentWindow : Window
         ToolTipService.SetToolTip(view, "Change how the document is displayed");
         AutomationProperties.SetName(view, "View");
         var viewMenu = new MenuFlyout();
-        // Sidebar modes come with the sidebar (M7).
-        foreach (var t in new[] { "Hide Sidebar", "Thumbnails", "Table of Contents", "Highlights and Notes", "Bookmarks", "Contact Sheet" })
-            viewMenu.Items.Add(new MenuFlyoutItem { Text = t, IsEnabled = false });
+        foreach (var id in SidebarCommandIds) viewMenu.Items.Add(CommandItem(id));
         viewMenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var item in layouts) viewMenu.Items.Add(item);
         view.Flyout = viewMenu;
@@ -715,35 +693,52 @@ public sealed partial class DocumentWindow : Window
         var picker = new FileOpenPicker { ViewMode = PickerViewMode.Thumbnail, SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
-        await OpenPath(file.Path);
+        var files = await picker.PickMultipleFilesAsync();
+        if (files.Count > 0) await OpenPaths(files.Select(f => f.Path).ToList());
     }
 
-    internal async Task OpenPath(string path)
+    internal Task OpenPath(string path) => OpenPaths([path]);
+
+    /// <summary>
+    /// Files opened together share one window unless "Open each file in its own window" is on (openGroup in
+    /// DocumentController.swift). This window takes them when it is empty.
+    /// </summary>
+    internal async Task OpenPaths(IReadOnlyList<string> paths)
     {
-        ImageDocument? doc = null;
-        PdfDocumentModel? pdf = null;
-        try
+        var members = new List<GroupMember>();
+        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (await Task.Run(() => IsPdf(path))) pdf = await Task.Run(() => PdfDocumentModel.Open(path, _prefs, App.Codec));
-            else doc = await Task.Run(() => ImageDocument.Open(path, App.Codec));
+            try
+            {
+                members.Add(await LoadMember(path));
+                _prefs.AddRecentFile(Path.GetFullPath(path));
+            }
+            catch (Exception e) when (e is PreviewException or PdfException or IOException or UnauthorizedAccessException)
+            {
+                await WhenLoaded();
+                await Dialogs.ShowError(Content.XamlRoot, $"The file “{Path.GetFileName(path)}” couldn’t be opened.", e.Message);
+            }
         }
-        catch (Exception e) when (e is PreviewException or PdfException or IOException or UnauthorizedAccessException)
+        if (members.Count == 0) return;
+        bool together = !_prefs.OpenEachFileInOwnWindow;
+        DocumentWindow? target = _group.Members.Count == 0 ? this : null;
+        foreach (var member in members)
         {
-            await WhenLoaded();
-            await Dialogs.ShowError(Content.XamlRoot, $"The file “{Path.GetFileName(path)}” couldn’t be opened.", e.Message);
-            return;
+            if (target is null)
+            {
+                target = new DocumentWindow(null, _prefs, _signatures);
+                target.Activate();
+            }
+            target.AddMember(member);
+            if (!together) target = null;
         }
-        var target = this;
-        if (Document is not null || Pdf is not null)
-        {
-            target = new DocumentWindow(null, _prefs, _signatures);
-            target.Activate();
-        }
-        if (pdf is not null) target.ShowPdf(pdf);
-        else target.ShowDocument(doc!);
+        // The sidebar lists the documents of a group.
+        if (together && members.Count > 1) target?.ShowSidebar(SidebarMode.Thumbnails);
     }
+
+    private async Task<GroupMember> LoadMember(string path) => await Task.Run(() => IsPdf(path)
+        ? new GroupMember(PdfDocumentModel.Open(path, _prefs, App.Codec))
+        : new GroupMember(ImageDocument.Open(path, App.Codec)));
 
     /// <summary>The PDF header may follow a few other bytes.</summary>
     private static bool IsPdf(string path)
@@ -773,6 +768,7 @@ public sealed partial class DocumentWindow : Window
         try
         {
             doc.Save();
+            if (doc.FilePath is { } saved) Versions.Forget(saved);
             UpdateTitle();
             return true;
         }
@@ -821,15 +817,14 @@ public sealed partial class DocumentWindow : Window
         }
     }
 
-    /// <summary>Close button and Alt+F4: ask about unsaved changes first.</summary>
+    /// <summary>Close button and Alt+F4: unsaved changes are autosaved or asked about first.</summary>
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (_closeConfirmed) return;
-        Editor?.EndTextEditing();
-        PdfEdit?.EndEditing();
-        if (Document is not { IsEdited: true } && Pdf is not { IsEdited: true })
+        EndEditing();
+        if (!_group.Members.Any(m => m.IsEdited || m.FilePath is null))
         {
-            PdfEdit?.SaveViewState();
+            SaveViewStates();
             return;
         }
         e.Cancel = true;
@@ -837,8 +832,8 @@ public sealed partial class DocumentWindow : Window
     }
 
     /// <summary>
-    /// Close Window (and the close button): NSDocument's "save changes?" prompt when edited. Window.Close() does not
-    /// raise AppWindow.Closing, so every close goes through here.
+    /// Close Window (and the close button). Window.Close() does not raise AppWindow.Closing, so every close goes through
+    /// here.
     /// </summary>
     internal async Task RequestCloseAsync()
     {
@@ -846,16 +841,10 @@ public sealed partial class DocumentWindow : Window
         _closing = true;
         try
         {
-            Editor?.EndTextEditing();
-            PdfEdit?.EndEditing();
-            var edited = Document is { IsEdited: true } doc ? doc.DisplayName : Pdf is { IsEdited: true } pdf ? pdf.DisplayName : null;
-            if (edited is not null)
-            {
-                var choice = await Dialogs.AskToSave(Content.XamlRoot, edited);
-                if (choice == SaveChoice.Cancel) return;
-                if (choice == SaveChoice.Save && !await SaveAsync()) return;
-            }
-            PdfEdit?.SaveViewState();
+            EndEditing();
+            foreach (var member in _group.Members.ToList())
+                if (!await PrepareCloseAsync(member)) return;
+            SaveViewStates();
             _closeConfirmed = true;
             Close();
         }

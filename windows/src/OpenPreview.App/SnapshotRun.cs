@@ -24,6 +24,8 @@ internal sealed partial class SnapshotRun
 {
     private readonly string _outDir;
     private readonly List<string> _files = [];
+    /// <summary>--group: open all files together in one window.</summary>
+    private bool _group;
     private readonly List<string> _actions = [];
     private readonly StringBuilder _log = new();
     private readonly Prefs _prefs;
@@ -46,8 +48,10 @@ internal sealed partial class SnapshotRun
         {
             if (args[k] == "--do" && k + 1 < args.Length) run._actions.Add(args[++k]);
             else if (args[k] == "--size" && k + 1 < args.Length && Doubles(args[++k]) is [var w, var h]) run._size = new SizeD(w, h);
+            else if (args[k] == "--group") run._group = true;
             else run._files.Add(Path.GetFullPath(args[k]));
         }
+        DocumentWindow.VersionRoot = Path.Combine(run._outDir, "versions");
         return run;
     }
 
@@ -61,13 +65,13 @@ internal sealed partial class SnapshotRun
         Directory.CreateDirectory(_outDir);
         try
         {
-            foreach (var f in _files)
+            foreach (var batch in _group ? [_files] : _files.Select(f => new List<string> { f }))
             {
                 var w = new DocumentWindow(null, _prefs, _signatures);
                 w.Activate();
                 if (_size is { } s) w.AppWindow.ResizeClient(new SizeInt32((int)(s.Width * Scale(w)), (int)(s.Height * Scale(w))));
-                await w.OpenPath(f);
-                Log($"opened {Path.GetFileName(f)}: {(w.Document is null && w.Pdf is null ? "FAILED" : "ok")}");
+                await w.OpenPaths(batch);
+                Log($"opened {string.Join(", ", batch.Select(Path.GetFileName))}: {(w.Document is null && w.Pdf is null ? "FAILED" : "ok")}");
             }
             await Task.Delay(1500);
             Log($"actions: {_actions.Count}");
@@ -319,6 +323,28 @@ internal sealed partial class SnapshotRun
             case "pdfendtext" when w.PdfPane is not null:
                 w.PdfPane.Editor.EndEditing();
                 return true;
+            case "sidebar":
+                if (Enum.TryParse<OpenPreview.Editing.SidebarMode>(arg, ignoreCase: true, out var sidebarMode))
+                {
+                    w.ShowSidebar(sidebarMode);
+                    return true;
+                }
+                return false;
+            case "row" when nums.Length >= 1:
+                w.ClickSidebarRow((int)nums[0]);
+                return true;
+            case "describe":
+                Log($"  {w.DescribeGroup()}");
+                return true;
+            case "revert" when w.Group.Current is { FilePath: { } path } member:
+                _ = w.RevertToSavedAsync(member, path);
+                return true;
+            case "find":
+                w.StartSearch(arg);
+                return true;
+            case "autosave":
+                w.AutosaveNow();
+                return true;
             case "pdfsave" when w.Pdf is not null:
                 w.Pdf.SaveAs(arg);
                 return true;
@@ -543,6 +569,7 @@ internal sealed partial class SnapshotRun
     private void Capture(DocumentWindow w, int n)
     {
         var name = $"{n}-{Sanitize(w.Document?.DisplayName ?? w.Pdf?.DisplayName ?? "empty")}";
+        Log($"{w.DescribeGroup()}");
         if (WindowCapture.Capture(w.Hwnd) is { } png) File.WriteAllBytes(Path.Combine(_outDir, name + "-window.png"), png);
         Log($"captured {name}: title \"{w.AppTitleBar.Title}\" subtitle \"{w.AppTitleBar.Subtitle}\" markupBar {(w.MarkupBarVisible ? "shown" : "hidden")}");
         if (w.PdfPane is { } pane && w.Pdf is { } pdf)

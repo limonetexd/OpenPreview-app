@@ -118,7 +118,9 @@ internal sealed partial class SettingsWindow : Window
         var reset = new Button { Content = "Reset" };
         reset.Click += (_, _) => { _prefs.BackgroundColor = null; UpdateSwatch(); };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { well, reset } };
-        var pane = Pane(("Window background:", row));
+        var keep = new CheckBox { Content = "Ask to keep changes when closing documents", IsChecked = _prefs.AskToKeepChanges };
+        keep.Click += (_, _) => _prefs.AskToKeepChanges = keep.IsChecked == true;
+        var pane = Pane(("Window background:", row), ("Closing:", keep));
         pane.Loaded += (_, _) => UpdateSwatch();
         return pane;
     }

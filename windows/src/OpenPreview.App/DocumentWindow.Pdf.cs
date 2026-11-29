@@ -40,34 +40,7 @@ public sealed partial class DocumentWindow
     private AutoSuggestBox? _searchBox;
     private bool _refreshingPdfBar;
 
-    public void ShowPdf(PdfDocumentModel pdf)
-    {
-        Pdf = pdf;
-        Tools.Tool = Tool.TextSelection;
-        var view = new PdfView(pdf, Tools, _prefs, _signatures, () => Hwnd);
-        PdfPane = view;
-        ContentHost.Children.Clear();
-        ContentHost.Children.Add(view);
-        BuildUi();
-
-        pdf.Changed += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        pdf.StateChanged += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        pdf.UndoManager.Changed += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        view.ViewportChanged += (_, _) => RefreshCommands();
-        view.PageChanged += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        view.Editor.SelectionChanged += (_, _) => RefreshCommands();
-        view.PasswordRequested += async (_, _) => await EnterPasswordAsync();
-        view.Loaded += async (_, _) =>
-        {
-            if (pdf.IsLocked) await EnterPasswordAsync();
-            else view.Focus(FocusState.Programmatic);
-        };
-        if (!pdf.IsLocked) view.Editor.RestoreViewState();
-
-        UpdateTitle();
-        RefreshCommands();
-        RetargetPanels(this);
-    }
+    public void ShowPdf(PdfDocumentModel pdf) => AddMember(new GroupMember(pdf));
 
     // MARK: Commands
 
@@ -197,10 +170,9 @@ public sealed partial class DocumentWindow
 
     private void BuildPdfMenu()
     {
-        MainMenuBar.Items.Add(Menu("File",
-            Item("openDocument"), Sep(), Item("performClose"), Item("saveDocument"), Item("saveDocumentAs"), Sep(),
+        MainMenuBar.Items.Add(Menu("File", [.. FileOpenItems(), Sep(), .. FileSaveItems(), Sep(),
             Item("enterPassword"), Item("editPermissions"), Sep(),
-            Item("exportDocument"), Item("exportAsPDF"), Sep(), Item("printDocument"), Sep(), Item("showPreferences")));
+            Item("exportDocument"), Item("exportAsPDF"), Sep(), Item("printDocument"), Sep(), Item("showPreferences")]));
 
         var insert = new MenuFlyoutSubItem { Text = "Insert" };
         insert.Items.Add(Item("insertPageFromFile"));
@@ -217,16 +189,14 @@ public sealed partial class DocumentWindow
             Item("undo"), Item("redo"), Sep(),
             Item("cut"), Item("copy"), Item("paste"), Item("delete"), Item("duplicate"),
             Item("selectAll"), Item("deselectAll"), Sep(),
-            insert, Item("deleteSelectedPages"), Sep(), find));
+            insert, Item("deleteSelectedPages"), Item("moveDocumentToTrash"), Sep(), find));
 
-        MainMenuBar.Items.Add(Menu("View",
+        MainMenuBar.Items.Add(Menu("View", [.. SidebarMenuItems(), Sep(),
             Item("viewModeContinuous"), Item("viewModeSingle"), Item("viewModeTwoUp"), Sep(),
             Item("zoomToActualSize"), Item("zoomToFit"), Item("zoomIn"), Item("zoomOut"), Item("zoomToSelection"), Sep(),
-            Item("toggleMarkupToolbar")));
+            Item("toggleMarkupToolbar"), Item("toggleFullScreen")]));
 
-        MainMenuBar.Items.Add(Menu("Go",
-            Item("goToPreviousPage"), Item("goToNextPage"), Item("goToFirstPage"), Item("goToLastPage"), Item("goToPageNumber"), Sep(),
-            Item("goBackInHistory"), Item("goForwardInHistory")));
+        MainMenuBar.Items.Add(Menu("Go", [.. GoMenuItems(), Sep(), Item("goBackInHistory"), Item("goForwardInHistory")]));
 
         var signature = new MenuFlyoutSubItem { Text = "Signature" };
         var annotate = new MenuFlyoutSubItem { Text = "Annotate" };
@@ -415,6 +385,7 @@ public sealed partial class DocumentWindow
         if (string.IsNullOrEmpty(query))
         {
             edit.ClearSearch();
+            EndSearchSidebar();
             RefreshCommands();
             return;
         }
@@ -430,6 +401,7 @@ public sealed partial class DocumentWindow
             var hits = await Task.Run(() => edit.FindAll(query, pages, cancel), cancel);
             if (cancel.IsCancellationRequested || PdfEdit != edit) return;
             edit.ShowSearchResults(query, hits);
+            ShowSearchSidebar();
             RefreshCommands();
         }
         catch (OperationCanceledException)
@@ -474,6 +446,7 @@ public sealed partial class DocumentWindow
         try
         {
             pdf.Save();
+            if (pdf.FilePath is { } saved) Versions.Forget(saved);
             UpdateTitle();
             return true;
         }

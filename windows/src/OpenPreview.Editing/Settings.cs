@@ -107,6 +107,19 @@ public sealed class Prefs(ISettingsStore store)
     /// <summary>Settings › Images "Open each file in its own window" (default off: groups open in one window, M7).</summary>
     public bool OpenEachFileInOwnWindow { get => GetBool(OpensNewWindowPerDocument, false); set => SetBool(OpensNewWindowPerDocument, value); }
 
+    /// <summary>macOS "Ask to keep changes when closing documents" (off by default): when on, there is no autosave.</summary>
+    public bool AskToKeepChanges { get => GetBool("OPAskToKeepChanges", false); set => SetBool("OPAskToKeepChanges", value); }
+
+    /// <summary>Open Recent, newest first.</summary>
+    public IReadOnlyList<string> RecentFiles =>
+        Store.Get("OPRecentFiles") is JsonArray a ? a.Select(v => v?.GetValue<string>()).OfType<string>().ToList() : [];
+
+    public void AddRecentFile(string path) =>
+        SetValue("OPRecentFiles", new JsonArray(RecentFiles.Where(p => !p.Equals(path, StringComparison.OrdinalIgnoreCase))
+            .Prepend(path).Take(10).Select(p => (JsonNode?)JsonValue.Create(p)).ToArray()));
+
+    public void ClearRecentFiles() => SetValue("OPRecentFiles", new JsonArray());
+
     private int GetInt(string key, int fallback) => Store.Get(key) is JsonValue v && v.TryGetValue(out int i) ? i : fallback;
 
     private void SetValue(string key, JsonNode? value)

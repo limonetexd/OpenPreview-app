@@ -31,6 +31,16 @@
                 BorderThickness="0,1,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}" />
 
-        <Grid x:Name="ContentHost" Grid.Row="3" />
+        <!-- Sidebar (hidden by default), its resize handle and the documents. -->
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="0" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="SidebarHost" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,1,0" />
+            <Border x:Name="SidebarSplitter" Grid.Column="1" Width="4" Background="Transparent" Visibility="Collapsed" />
+            <Grid x:Name="ContentHost" Grid.Column="2" />
+        </Grid>
     </Grid>
 </Window>

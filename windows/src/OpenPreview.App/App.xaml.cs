@@ -42,11 +42,10 @@ public partial class App : Application
             new DocumentWindow(null, Prefs, Signatures).Activate();
             return;
         }
-        foreach (var f in files)
-        {
-            var w = new DocumentWindow(null, Prefs, Signatures);
-            w.Activate();
-            _ = w.OpenPath(Path.GetFullPath(f));
-        }
+        var first = new DocumentWindow(null, Prefs, Signatures);
+        first.Activate();
+        _ = first.OpenPaths(files.Select(Path.GetFullPath).ToList());
+        // Copies for Revert are kept for 30 days (inferred; macOS manages its own versions).
+        _ = Task.Run(() => new VersionStore(VersionStore.DefaultRoot).Prune(TimeSpan.FromDays(30)));
     }
 }

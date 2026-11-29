@@ -59,6 +59,16 @@ public sealed class ImageDocument
     }
 
     public IImageCodec Codec { get; }
+
+    /// <summary>Renames or moves the file (File › Rename…, Move To…); never replaces another file.</summary>
+    public void Relocate(string newPath)
+    {
+        if (FilePath is not { } old) throw new InvalidOperationException("The document has no file.");
+        newPath = Path.GetFullPath(newPath);
+        File.Move(old, newPath);
+        FilePath = newPath;
+        DisplayName = Path.GetFileName(newPath);
+    }
     /// <summary>Draws markup text when flattening (DirectWrite in the app); without one, text is skipped.</summary>
     public ITextRasterizer? TextRasterizer { get; set; }
     public UndoManager UndoManager { get; } = new();

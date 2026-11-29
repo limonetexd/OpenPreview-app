@@ -10,16 +10,15 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 - [x] M4 — Panels — live mouse/keyboard click-through pending (the PC was locked; see the M4 log)
 - [x] M5 — PDF engine (MuPDF) — checks for the user pending (see the M5 log)
 - [x] M6 — PDF window — live mouse/keyboard checks for the user pending (see the M6 log)
-- [ ] M7 — Sidebar, documents, grouping, menus
+- [x] M7 — Sidebar, documents, grouping, menus — live mouse/keyboard checks for the user pending (see the M7 log)
 - [ ] M8 — Spacebar preview (OpenPreview.Peek)
 - [ ] M9 — Explorer integration
 - [ ] M10 — Packaging
 - [ ] M11 — Parity pass
 
 ## Next step
-1. M7: sidebar, several documents in one window, menus (`docs/WINDOWS_PLAN.md`; read `Sidebar.swift`,
-   `DocumentController.swift`, `reference/compare/sidebar.md`, `app-shell.md`).
-2. Open user checks in the M3–M6 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
+1. M8: spacebar preview (`docs/WINDOWS_PLAN.md`; read `reference/quicklook/quicklook-spec.md`).
+2. Open user checks in the M3–M7 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
    hidden).
 
 ## Decisions
@@ -64,6 +63,8 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | PDF export of images is `OpenPreview.Pdf.PdfExportCodec`, wrapping the WIC codec; pixels are stored losslessly | ImageIO writes PDF on macOS, WIC cannot. Photo PDFs may be larger than Preview's (not compared). |
 | 2026-11-29 | PDF view logic is in `OpenPreview.Editing/Pdf` (document model, editor, viewport, text index, detectors); `PdfView` only draws and forwards input | Same split as M3. |
 | 2026-11-29 | Data detectors are regular expressions (links, mail, phone, dates); printing is `PrintDlgW` + GDI bitmaps | Windows has no NSDataDetector; the classic print dialog works unpackaged. |
+| 2026-11-29 | Files opened together share one window (one view per document, kept while in the group); logic in `DocumentGroup`, `SidebarRows`, `VersionStore` (`OpenPreview.Editing`) | As Preview and the macOS port; testable without UI. |
+| 2026-11-29 | Autosave into the file (15 s after the last change and on close), with a copy kept for Revert to Saved…; Settings › General "Ask to keep changes when closing documents" turns it off | The plan: follow Preview. The setting mirrors macOS and gives Windows users the usual prompt. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -372,6 +373,36 @@ Checks for the user:
 Inferred (also marked in the code): underline/strike colour for strike through; data detector patterns (no street
 addresses); keyboard navigation keys; move cursor instead of open/closed hand; canvas colour.
 
+### M7 — Sidebar, documents, grouping, menus (done 2026-11-29, live checks for the user pending)
+Sidebar (thumbnails with delete, drag to reorder, dropping files, copy/paste of pages; table of contents; highlights and
+notes; bookmarks; search results), contact sheet, several documents per window (subtitle, Go menu for pages, items and
+documents, Close Selected), File menu (New from Clipboard, Open Recent, Rename, Move To, Revert to Saved, Move to Trash,
+printing images), full screen, autosave, per-file page and zoom (images too). Also builds on the finished M6 view.
+
+Verified on the PC:
+- `dotnet test OpenPreview.sln -p:Platform=x64`: PreviewCore.Tests 89, OpenPreview.Editing.Tests 248,
+  OpenPreview.Pdf.Tests 53, OpenPreview.Imaging.Tests 62 passed; 0 failed, 0 skipped. ARM64 app built (not run).
+- Scripted runs of the real app: JPEG, PDF and TIFF opened together in one window; sidebar lists all three; rotate and
+  highlight; undo acts on the shown document only; highlights list and search results; next document/item; autosave (files
+  changed, copies kept); Close Selected; closing autosaves without a prompt; table of contents; bookmarks; delete page;
+  Revert to Saved restores the file; contact sheet and its zoom.
+- Normal launch with and without a file: window responds, closes with exit code 0.
+
+Not run: drag and drop in the sidebar, thumbnail copy/paste, context menus, the sidebar resize handle, keyboard
+shortcuts, the Open dialog with several files, Rename, Move To, Move to Trash, New from Clipboard, printing.
+
+Checks for the user:
+- Drag thumbnails to reorder; drag a PDF or picture from Explorer onto the thumbnails; right-click › Delete.
+- File › Open… several files; File › Rename, Move To, Move to Trash (check the Recycle Bin); Ctrl+N with a picture copied.
+- View sidebar entries and Ctrl+Alt+1…6; drag the sidebar edge; F11.
+
+Not done (differences from Preview): dragging pages between windows or between documents of a group, slideshow, soft
+proof, toolbar customisation, contact sheet pinch zoom, search results grouped by section.
+
+Inferred: autosave delay 15 s; one version per file (the file before the first autosave since the last manual save), kept
+30 days; none for a PDF with redaction marks; shortcuts mapped Cmd→Ctrl, Option→Alt (on keyboards where AltGr is
+Ctrl+Alt, AltGr+digits outside text boxes also switch the sidebar); Ctrl+Delete = Move to Trash.
+
 ## Known problems / open items
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
   re-encode. Preview rewrites the orientation losslessly. Needs a real iPhone HEIC to check irot + EXIF handling.
@@ -397,7 +428,6 @@ addresses); keyboard navigation keys; move cursor instead of open/closed hand; c
   working in strips would cut time and memory; not measured beyond the 54 MP run in the M4 log.
 - PDF: inserted pages lose form field data and links that jump inside their source. Note popups are one sticky editor in
   the side gutter (no stacked or always-visible popups).
-- Until M7: sidebar and contact sheet, sidebar items of the View menu, autosave/versions.
 - Assign Profile lists the macOS port's fixed set of colour spaces, not the profiles installed on the PC.
 - Touch-screen pinch zoom not implemented; touchpad pinch unverified (see M3 checks).
 - `Microsoft.WindowsAppSDK` 2.7 brings `Microsoft.WindowsAppSDK.ML` and a 23.6 MB `onnxruntime.dll` into the output;

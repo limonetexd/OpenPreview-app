@@ -66,6 +66,16 @@ public sealed class PdfDocumentModel : IDisposable
     // MARK: Reading
 
     public bool IsLocked => Pdf.IsLocked;
+
+    /// <summary>Renames or moves the file (File › Rename…, Move To…); never replaces another file.</summary>
+    public void Relocate(string newPath)
+    {
+        if (FilePath is not { } old) throw new InvalidOperationException("The document has no file.");
+        newPath = Path.GetFullPath(newPath);
+        File.Move(old, newPath);
+        FilePath = newPath;
+        Notify(PdfChangeKind.Saved);
+    }
     public bool IsEncrypted => Pdf.IsEncrypted;
     public PdfPermissions Permissions => Pdf.Permissions;
 
@@ -350,6 +360,39 @@ public sealed class PdfDocumentModel : IDisposable
         int now = Pdf.MovePage(from, to);
         if (now == from) return false;
         UndoManager.Register("Move Page", () => MovePage(now, from > now ? from + 1 : from));
+        PagesChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// Moves several pages (keeping their order) to the gap before <paramref name="before"/>, as one undo step
+    /// (dragging thumbnails).
+    /// </summary>
+    public bool MovePages(IReadOnlyList<int> pages, int before)
+    {
+        var moving = pages.Where(p => p >= 0 && p < PageCount).Distinct().Order().ToList();
+        if (moving.Count == 0 || before < 0 || before > PageCount) return false;
+        var order = Enumerable.Range(0, PageCount).Where(i => !moving.Contains(i)).ToList();
+        order.InsertRange(order.Count(i => i < before), moving);
+        return Reorder(order, "Move Page");
+    }
+
+    /// <summary>Rearranges the pages: <paramref name="order"/>[new index] = old index.</summary>
+    private bool Reorder(List<int> order, string name)
+    {
+        var current = Enumerable.Range(0, PageCount).ToList();
+        if (order.SequenceEqual(current)) return false;
+        for (int target = 0; target < order.Count; target++)
+        {
+            int from = current.IndexOf(order[target]);
+            if (from == target) continue;
+            Pdf.MovePage(from, target);
+            current.RemoveAt(from);
+            current.Insert(target, order[target]);
+        }
+        var inverse = new int[order.Count];
+        for (int i = 0; i < order.Count; i++) inverse[order[i]] = i;
+        UndoManager.Register(name, () => Reorder([.. inverse], name));
         PagesChanged();
         return true;
     }
