@@ -1,0 +1,50 @@
+<Project>
+
+  <!--
+    Stamps the two programs (the app and the spacebar helper; their projects import this) with a version that tells builds
+    apart. The libraries keep the plain number.
+      FileVersion           1.1.0.58          number + build (the commit count): the Details tab and Settings > Apps
+      InformationalVersion  1.1.0+58.16a136b  number + build + commit, ".modified" added when files of the program differ
+                                              from that commit (new files that git does not track yet are not noticed)
+    The number is OpenPreviewVersion in Directory.Build.props. Without git (a copy of the files) the build is 0 and only the
+    number is stamped. AppVersion (OpenPreview.Editing) reads it back for Settings > About.
+  -->
+  <Target Name="OpenPreviewStampVersion" BeforeTargets="GetAssemblyVersion;GetAssemblyAttributes">
+    <Exec Command="git rev-list --count HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_OpCount" />
+      <Output TaskParameter="ExitCode" PropertyName="_OpCountExit" />
+    </Exec>
+    <Exec Command="git rev-parse --short=7 HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_OpCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="_OpCommitExit" />
+    </Exec>
+    <!-- Exit code 1 = differences (the quiet switch prints nothing). Only the program's own files count, not docs or notes. -->
+    <Exec Command="git diff --quiet HEAD -- src Directory.Build.props StampVersion.targets" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true" ContinueOnError="true">
+      <Output TaskParameter="ExitCode" PropertyName="_OpDiffExit" />
+    </Exec>
+
+    <!-- Output of a failed git is dropped before it is matched (it could hold quotes). -->
+    <PropertyGroup>
+      <_OpCount Condition="'$(_OpCountExit)' != '0'"></_OpCount>
+      <_OpCommit Condition="'$(_OpCommitExit)' != '0'"></_OpCommit>
+    </PropertyGroup>
+    <PropertyGroup>
+      <_OpBuild>0</_OpBuild>
+      <_OpBuild Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OpCount)', '^[0-9]{1,9}$'))">$(_OpCount)</_OpBuild>
+      <_OpHash Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OpCommit)', '^[0-9a-f]{7,40}$'))">$(_OpCommit)</_OpHash>
+      <_OpModified Condition="'$(_OpDiffExit)' == '1'">.modified</_OpModified>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_OpBuild)' != '0' and '$(_OpHash)' != ''">
+      <AssemblyVersion>$(OpenPreviewVersion).0</AssemblyVersion>
+      <FileVersion>$(OpenPreviewVersion).$(_OpBuild)</FileVersion>
+      <InformationalVersion>$(OpenPreviewVersion)+$(_OpBuild).$(_OpHash)$(_OpModified)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+
+</Project>

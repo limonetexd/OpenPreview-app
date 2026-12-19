@@ -10,5 +10,15 @@
     <OpenPreviewTfm>net10.0</OpenPreviewTfm>
     <OpenPreviewWindowsTfm>net10.0-windows10.0.22621.0</OpenPreviewWindowsTfm>
     <OpenPreviewMinWindows>10.0.19045.0</OpenPreviewMinWindows>
+    <!--
+      The version people see (Settings > About, Settings > Apps, the file properties). Raise it when something is worth
+      telling apart: the middle number for a feature, the last for a fix. Every build before 2026-12-19 carried the SDK
+      default 1.0.0. The build number and the commit are added by StampVersion.targets (the app and the helper).
+    -->
+    <OpenPreviewVersion>1.1.0</OpenPreviewVersion>
+    <Version>$(OpenPreviewVersion)</Version>
+    <Product>OpenPreview</Product>
+    <!-- The SDK would append the full commit hash a second time; the stamp already carries the short one. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

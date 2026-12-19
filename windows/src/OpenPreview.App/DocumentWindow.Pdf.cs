@@ -218,6 +218,7 @@ public sealed partial class DocumentWindow
             annotate, Sep(), Item("addBookmark"), Sep(),
             Item("rotateLeft"), Item("rotateRight"), Item("cropToSelection")));
         MainMenuBar.Items.Add(WindowMenu());
+        MainMenuBar.Items.Add(Menu("Help", Item("showAbout")));
 
         RefreshCommands();
     }

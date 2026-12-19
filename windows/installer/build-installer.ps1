@@ -31,4 +31,5 @@ if ($Deps) {
     $packages | ForEach-Object { Write-Host "included $($_.Name)" }
 }
 $size = (Get-ChildItem -LiteralPath $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
-Write-Host ('Installer ready: {0} ({1:N0} MB)' -f $out, $size)
+$info = (Get-Item -LiteralPath (Join-Path $out 'app\OpenPreview.exe')).VersionInfo
+Write-Host ('Installer ready: {0} ({1:N0} MB), OpenPreview {2} ({3})' -f $out, $size, $info.FileVersion, $info.ProductVersion)

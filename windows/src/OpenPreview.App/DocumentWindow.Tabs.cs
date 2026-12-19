@@ -282,6 +282,11 @@ public sealed partial class DocumentWindow
 
     // MARK: Test aid
 
+    /// <summary>Test aid: the menu titles and what Help holds.</summary>
+    internal string DescribeMenuBar() =>
+        $"menus [{string.Join(" | ", MainMenuBar.Items.Select(m => m.Title))}], Help [{string.Join(" | ",
+            MainMenuBar.Items.FirstOrDefault(m => m.Title == "Help")?.Items.OfType<MenuFlyoutItem>().Select(i => i.Text) ?? [])}]";
+
     internal string DescribeTabs()
     {
         var text = new System.Text.StringBuilder();

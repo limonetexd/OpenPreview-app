@@ -53,6 +53,7 @@ internal sealed partial class SettingsWindow : Window
 
         foreach (var (title, glyph) in new[] { ("General", ""), ("Images", ""), ("PDF", "") })
             _tabs.Items.Add(new SelectorBarItem { Text = title, Icon = new FontIcon { Glyph = glyph } });
+        _tabs.Items.Add(new SelectorBarItem { Text = "About", Icon = new FontIcon { Glyph = "\uE946" } });
         _tabs.SelectionChanged += (_, _) => ShowPane();
         _tabs.SelectedItem = _tabs.Items[0];
         var root = new Grid { Padding = new Thickness(16), RowSpacing = 16 };
@@ -69,6 +70,7 @@ internal sealed partial class SettingsWindow : Window
     {
         SelectorBarItem { Text: "Images" } => ImagesPane(),
         SelectorBarItem { Text: "PDF" } => PdfPane(),
+        SelectorBarItem { Text: "About" } => AboutPane(),
         _ => GeneralPane(),
     };
 
@@ -169,5 +171,31 @@ internal sealed partial class SettingsWindow : Window
             ("Viewing documents:", Check("Use logical page numbers (e.g. “iv”)", _prefs.PdfLogicalPages, v => _prefs.PdfLogicalPages = v)),
             ("Annotations:", Check("Add name to annotations", _prefs.UseUserName, v => _prefs.UseUserName = v)),
             ("Name:", name));
+    }
+
+    /// <summary>
+    /// Which build this is (version, build number, commit), where it runs from (the installed copy and a development build
+    /// look alike) and a button that copies the one-line report. Not a Preview pane: Windows apps keep this in their settings.
+    /// </summary>
+    private static UIElement AboutPane()
+    {
+        var version = AppVersion.Current;
+        static TextBlock Text(string s) => new() { Text = s, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, MaxWidth = 340 };
+        var copy = new Button { Content = "Copy" };
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(version.Report);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            }
+            catch (COMException) { }   // another program has the clipboard open
+        };
+        var rows = new List<(string, UIElement)> { ("Version:", Text(version.Display)) };
+        if (version.CommitText is { } commit) rows.Add(("Commit:", Text(commit)));
+        rows.Add(("Program folder:", Text(AppContext.BaseDirectory.TrimEnd('\\'))));
+        rows.Add(("", copy));
+        return Pane([.. rows]);
     }
 }

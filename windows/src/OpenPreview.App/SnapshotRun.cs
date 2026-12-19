@@ -344,6 +344,14 @@ internal sealed partial class SnapshotRun
             case "describe":
                 Log($"  {w.DescribeGroup()}");
                 return true;
+            // version: what Settings > About shows, plus the exe's file version (what Settings > Apps shows).
+            case "version":
+            {
+                var fileVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Environment.ProcessPath!).FileVersion;
+                Log($"  {OpenPreview.Editing.AppVersion.Current.Report}; file version {fileVersion}; folder {AppContext.BaseDirectory}");
+                Log($"  {w.DescribeMenuBar()}");
+                return true;
+            }
             case "titlebar":
                 Log($"  {w.DescribeTitleBar()}");
                 return true;

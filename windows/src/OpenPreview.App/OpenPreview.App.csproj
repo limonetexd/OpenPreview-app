@@ -44,5 +44,7 @@
 
   <!-- openpreview_mupdf.dll next to the app (native\build.ps1 builds it). -->
   <Import Project="..\..\native\openpreview-mupdf.targets" />
+  <!-- Build number and commit in the version (file properties, Settings > About). -->
+  <Import Project="..\..\StampVersion.targets" />
 
 </Project>

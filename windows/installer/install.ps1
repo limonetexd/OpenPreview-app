@@ -48,7 +48,10 @@ $upgrade = $null -ne (Get-UserValue $UninstallKey 'DisplayName')
 $startup = -not $NoStartup -and (-not $upgrade -or $null -ne (Get-UserValue $RunKey $RunValue))
 $helperWasRunning = [bool](Get-Process -Name 'OpenPreview.Peek' -ErrorAction SilentlyContinue)
 
-Write-Host "Installing OpenPreview to $InstallDir"
+$newVersion = (Get-Item -LiteralPath (Join-Path $source 'OpenPreview.exe')).VersionInfo.FileVersion    # e.g. 1.1.0.19
+$oldVersion = Get-UserValue $UninstallKey 'DisplayVersion'
+Write-Host "Installing OpenPreview $newVersion to $InstallDir"
+if ($upgrade -and $oldVersion) { Write-Host "  replacing version $oldVersion" }
 if (Test-Path -LiteralPath $InstallDir) {
     # Only an OpenPreview folder (or an empty one) is ever emptied.
     $ours = (Test-Path -LiteralPath (Join-Path $InstallDir 'OpenPreview.exe')) -or
@@ -106,7 +109,7 @@ elseif ($NoStartup) { Remove-UserValue $RunKey $RunValue }
 $remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\uninstall.ps1`""
 $size = (Get-ChildItem -LiteralPath $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum
 Set-UserValue $UninstallKey 'DisplayName' 'OpenPreview'
-Set-UserValue $UninstallKey 'DisplayVersion' (((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -split '\+')[0])
+Set-UserValue $UninstallKey 'DisplayVersion' $newVersion
 Set-UserValue $UninstallKey 'Publisher' 'OpenPreview'
 Set-UserValue $UninstallKey 'DisplayIcon' "`"$exe`",0"
 Set-UserValue $UninstallKey 'InstallLocation' $InstallDir
@@ -133,7 +136,8 @@ if (-not $NoDependencies) {
 if ($startup -or $helperWasRunning) { Start-Process -FilePath $helper -ArgumentList '--background' }
 
 Write-Host ''
-Write-Host 'Done. Press Space on a file in File Explorer to preview it; "Open with" offers OpenPreview for images and PDFs.'
+Write-Host "Done: OpenPreview $newVersion is installed (Help > About OpenPreview shows it)."
+Write-Host 'Press Space on a file in File Explorer to preview it; "Open with" offers OpenPreview for images and PDFs.'
 Write-Host 'To open files with it by default: Settings > Apps > Default apps > OpenPreview, and choose it for each type.'
 Write-Host 'To remove it: Settings > Apps > Installed apps > OpenPreview.'
 if (-not $upgrade -and -not $NoDefaultsPage) { Start-Process 'ms-settings:defaultapps?registeredAppUser=OpenPreview' }

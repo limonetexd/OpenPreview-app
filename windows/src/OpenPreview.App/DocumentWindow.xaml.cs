@@ -245,6 +245,7 @@ public sealed partial class DocumentWindow : Window
         else
         {
             MainMenuBar.Items.Add(Menu("File", [.. FileOpenItems(), Sep(), Item("showPreferences")]));
+            MainMenuBar.Items.Add(Menu("Help", Item("showAbout")));
         }
         RefreshCommands();
         QueueTitleBarFit();
@@ -255,6 +256,12 @@ public sealed partial class DocumentWindow : Window
         Add(new() { Id = "openDocument", Text = "Open…", Execute = () => _ = OpenWithPicker(), Keys = [(VirtualKey.O, Ctrl)] });
         Add(new() { Id = "performClose", Text = "Close Window", Execute = () => _ = RequestCloseAsync(), Keys = [(VirtualKey.W, Ctrl | Shift)] });
         Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
+        // Windows convention (macOS has "About Preview" in its application menu); shows the version, see AppVersion.
+        Add(new()
+        {
+            Id = "showAbout", Text = "About OpenPreview",
+            Execute = () => { SettingsWindow.ShowShared(_prefs); SettingsWindow.Open?.SelectPane("About"); },
+        });
         Add(new()
         {
             Id = "toggleMarkupToolbar", Text = "Show Markup Toolbar", Execute = ToggleMarkupToolbar, CanExecute = () => HasDoc || HasPdf,
@@ -481,6 +488,7 @@ public sealed partial class DocumentWindow : Window
             Item("rotateLeft"), Item("rotateRight"), Item("flipHorizontal"), Item("flipVertical"), Item("cropToSelection"), Sep(),
             Item("assignProfile"), Item("showLocationInfo")));
         MainMenuBar.Items.Add(WindowMenu());
+        MainMenuBar.Items.Add(Menu("Help", Item("showAbout")));
         RefreshCommands();
     }
 

@@ -75,6 +75,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-12-19 | Tabs: a tab is one member of the window's `DocumentGroup` (one document), not a window. The strip (`TabView`) is a row of its own under the menu bar and appears with the second document | Reuses M7 (one view per document, sidebar, autosave of every member, Go menu, `PrepareCloseAsync`). Preview's own tabs are whole windows (AppKit), but how they behave is not in `reference/`: inferred. A strip inside the TitleBar control would need hand-made drag regions and would push the title and subtitle out; a row below the toolbar is where macOS puts its tab bar, leaves `TitleBarFit` untouched and costs 40 px only while two or more documents are open. |
 | 2026-12-19 | Keys: Ctrl+W = Close Tab (the old Close Selected), Close Window moves to Ctrl+Shift+W; Ctrl+T = New Tab…, Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+F4 = Close Tab | Edge/Notepad/Terminal habits. With one document Close Tab closes the window. The TabView's own Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+F4 accelerators are removed so every key has one handler. |
 | 2026-12-19 | Settings › General "Open documents in tabs", on by default. Open (dialog, Recent, Open with) adds tabs to the window it is used in; a second launch of OpenPreview (Explorer, the spacebar helper) hands its files to the running one (`SingleInstance`: named mutex, current-user named pipe) which adds them to the window used last. Off: windows as before. "Open each file in its own window" (Images) still wins. A file that is already open is shown, not opened twice | Tabs were asked for and it is what Notepad, Terminal and Edge do; one click turns it off. Two copies of one file would autosave over each other. |
+| 2026-12-19 | Version numbers: `OpenPreviewVersion` (1.1.0, `windows/Directory.Build.props`) plus a build number (the git commit count) and the commit. File version `1.1.0.18`, product version `1.1.0+18.16a136b`, `.modified` added when files under `windows/src` differ from that commit. Shown in Settings › About (reached from Help › About OpenPreview), the exe's Details tab, Settings › Apps and the installer's text | The user opened the installed copy (without tabs) instead of the new build and nothing told them apart: every build said 1.0.0, the SDK default. The middle number goes up for a feature, the last for a fix; build and commit follow on their own. An About pane in Settings and a Help menu are Windows conventions (macOS keeps About in the application menu): inferred, not Preview behaviour. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -99,6 +100,8 @@ dotnet test OpenPreview.sln
 ARM64: `dotnet build src\OpenPreview.App\OpenPreview.App.csproj -p:Platform=ARM64`.
 Installer: `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Deps <folder with the HEIF/HEVC
 packages>` writes `dist\OpenPreview-Setup` (git-ignored); double-click its `Setup.cmd`. Quit the development helper first.
+The build script ends with the version it packed, `Setup.cmd` says which version it replaces; the installed one is under
+Settings › Apps and in Help › About OpenPreview. Build the installer from a clean, committed tree: it then has no `.modified`.
 Spacebar helper: `.\src\OpenPreview.Peek\bin\x64\Debug\net10.0-windows10.0.22621.0\OpenPreview.Peek.exe` (tray icon);
 `--quit` ends it, `--log <file>` records its decisions, `--snapshot <dir> <file>... [--do key:Right] [--do cmd:ZoomIn]`
 shows the preview window for files without Explorer and captures it.
@@ -130,6 +133,7 @@ Use Windows-style paths (`C:/...`) inside `--do` values; bash only converts whol
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8): `Host/` (watcher, hotkey, tray), `Shell/` (Explorer selection, UIA, Open with, preview handlers), `Views/` (preview window and content views) |
 | `windows/src/OpenPreview.ShellExt` | Empty (M9 skipped) |
 | `windows/installer` | `build-installer.ps1`, `Setup.cmd`, `install.ps1`, `uninstall.ps1`, `common.ps1` |
+| `windows/Directory.Build.props`, `windows/StampVersion.targets` | Settings shared by every project, including the version number; the targets stamp build number and commit into the app and the helper (`AppVersion` in `OpenPreview.Editing` reads them back) |
 | `windows/assets` | App icon and the script that draws it |
 | `windows/src/OpenPreview.Imaging` | WIC codec (`WicImageCodec`), formats/export list, lossless edits, clipboard DIB conversion (`ClipboardImage`) |
 | `windows/tests/PreviewCore.Tests` | xUnit tests; fixtures are copied to the output dir under `Fixtures/` |
@@ -574,6 +578,23 @@ Default apps page and the icon in the Start menu, taskbar, tray and Explorer.
   `AllowDrop`; a tab dropped on another window opens a window of its own, Merge All Windows covers the rest); the sidebar still
   lists every document of the window with its pages, as in M7, next to the strip; Ctrl+1…8 to pick a tab (Ctrl+9 is Zoom to Fit);
   tab previews; a tab strip inside the title bar. Known limit: a file handed over in the instant the last window closes is lost.
+- Version numbers (asked 2026-12-19, done the same day). The user opened the installed copy, which had no tabs, instead of the new
+  build, and nothing told them apart: every build said 1.0.0 (the SDK default). Now `OpenPreviewVersion` in `Directory.Build.props`
+  is 1.1.0 (raise the middle number for a feature, the last for a fix) and `StampVersion.targets`, imported by the app and the
+  helper, adds the build number (`git rev-list --count HEAD`) and the commit: file version `1.1.0.18`, product version
+  `1.1.0+18.16a136b`, with `.modified` when files under `windows/src` differ from that commit (files git does not track yet are
+  not noticed; without git the build is 0 and only the number is stamped). `AppVersion` (`OpenPreview.Editing`, 19 tests written
+  first) reads it back. Shown in Settings › About (Version, Commit, Program folder, which tells an installed copy from a development
+  build, and a Copy button for bug reports), reached from the new Help › About OpenPreview; in the exe's Details tab; in Settings ›
+  Apps (`DisplayVersion` is now the file version, it was the product version without the commit); `install.ps1` prints "Installing
+  OpenPreview 1.1.0.x … replacing version 1.0.0" and `build-installer.ps1` ends with the version it packed. The scripted action
+  `version` prints what About shows, the file version and the menu titles.
+  Verified: 567 tests pass (Editing 363); the real app, with a picture and a PDF as tabs, reports `OpenPreview 1.1.0 (build 18), commit
+  16a136b, with changes made since; file version 1.1.0.18` and menus File, Edit, View, Go, Tools, Window, Help with "About OpenPreview"
+  for both; the About pane's capture was viewed (the harness renders the content narrower than the real 560-px window, so its right
+  edge is cut off there). Not run: Help › About with the mouse, the Copy button (clipboard), `Setup.cmd` with the new version.
+  Check for the user: after installing, Help › About OpenPreview shows 1.1.0 with a build number, and Settings › Apps lists
+  1.1.0.<build>; an older copy lists 1.0.0 and has no Help menu or tab strip.
 
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.
