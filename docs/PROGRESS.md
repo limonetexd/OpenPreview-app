@@ -589,10 +589,15 @@ Default apps page and the icon in the Start menu, taskbar, tray and Explorer.
   Apps (`DisplayVersion` is now the file version, it was the product version without the commit); `install.ps1` prints "Installing
   OpenPreview 1.1.0.x … replacing version 1.0.0" and `build-installer.ps1` ends with the version it packed. The scripted action
   `version` prints what About shows, the file version and the menu titles.
-  Verified: 567 tests pass (Editing 363); the real app, with a picture and a PDF as tabs, reports `OpenPreview 1.1.0 (build 18), commit
+  Verified: 567 tests pass (Editing 363); a development build of the real app reports `OpenPreview 1.1.0 (build 18), commit
   16a136b, with changes made since; file version 1.1.0.18` and menus File, Edit, View, Go, Tools, Window, Help with "About OpenPreview"
-  for both; the About pane's capture was viewed (the harness renders the content narrower than the real 560-px window, so its right
-  edge is cut off there). Not run: Help › About with the mouse, the Copy button (clipboard), `Setup.cmd` with the new version.
+  (read on a PDF window); the About pane's capture was viewed (the harness renders the content narrower than the real 560-px window, so its right
+  edge is cut off there). Not run: Help › About with the mouse, the Copy button (clipboard), double-clicking `Setup.cmd`.
+  Installed on the user's PC the same day, at their request (`install.ps1 -NoDependencies` from a shell, an upgrade of 1.0.0, so the
+  codec and PowerToys step did not run): the installer printed "replacing version 1.0.0", Settings › Apps lists 1.1.0.19, both
+  programs carry 1.1.0.19 (`1.1.0+19.273ac89`, not modified), the spacebar helper was restarted and runs, and the installed app, run
+  with a picture and `newtab` of a PDF, reports `OpenPreview 1.1.0 (build 19), commit 273ac89`, shows the two-tab strip and has the
+  Help menu on the picture's and on the PDF's menu set.
   Check for the user: after installing, Help › About OpenPreview shows 1.1.0 with a build number, and Settings › Apps lists
   1.1.0.<build>; an older copy lists 1.0.0 and has no Help menu or tab strip.
 
