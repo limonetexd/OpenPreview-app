@@ -20,6 +20,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 1. M11: parity pass (`docs/WINDOWS_PLAN.md`).
 2. Open user checks in the M3–M10 logs ("Checks for the user"), and the Remove Background decision (ONNX model or leave it
    hidden).
+3. Android port: planned in `docs/ANDROID_PLAN.md` (2026-12-19, not started). Its "Open decisions" come before A0.
 
 ## Decisions
 | Date | Decision | Why |
