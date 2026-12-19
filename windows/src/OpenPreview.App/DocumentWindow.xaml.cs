@@ -72,21 +72,28 @@ public sealed partial class DocumentWindow : Window
         _signatures.Changed += OnSignaturesChanged;
         AppWindow.Closing += OnClosing;
         SetUpGroup();
+        SetUpTabs();
         Activated += (_, e) =>
         {
             RefreshCommands();
             FloatingPanels.ActivationChanged();
             // windowControllerChanged: the shared panels follow the active image window.
-            if (e.WindowActivationState != WindowActivationState.Deactivated) RetargetPanels(this);
+            if (e.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                RetargetPanels(this);
+                s_recent.Touch(this);
+            }
         };
         var clipboard = new ClipboardWatcher(Hwnd, RefreshCommands);
         Closed += (_, _) =>
         {
+            _windowClosed = true;
             clipboard.Dispose();
             _signatures.Changed -= OnSignaturesChanged;
             _searching?.Cancel();
             _autosave.Stop();
             All.Remove(this);
+            s_recent.Remove(this);
             RetargetPanels(All.LastOrDefault());
             foreach (var member in _group.Members)
             {
@@ -150,6 +157,7 @@ public sealed partial class DocumentWindow : Window
     /// <summary>Title: file name (plus "Edited"); subtitle: "W × H" or "i of n · W × H" (ImageContentController.subtitle).</summary>
     private void UpdateTitle()
     {
+        RefreshTabs();
         if (_group.Current is not { } member)
         {
             Title = AppTitleBar.Title = "OpenPreview";
@@ -221,6 +229,7 @@ public sealed partial class DocumentWindow : Window
 
         AddCommonCommands();
         AddGroupCommands();
+        AddTabCommands();
         if (Pdf is not null)
         {
             BuildPdfCommands();
@@ -244,7 +253,7 @@ public sealed partial class DocumentWindow : Window
     private void AddCommonCommands()
     {
         Add(new() { Id = "openDocument", Text = "Open…", Execute = () => _ = OpenWithPicker(), Keys = [(VirtualKey.O, Ctrl)] });
-        Add(new() { Id = "performClose", Text = "Close Window", Execute = () => _ = RequestCloseAsync(), Keys = [(VirtualKey.W, Ctrl)] });
+        Add(new() { Id = "performClose", Text = "Close Window", Execute = () => _ = RequestCloseAsync(), Keys = [(VirtualKey.W, Ctrl | Shift)] });
         Add(new() { Id = "showPreferences", Text = "Settings…", Execute = () => SettingsWindow.ShowShared(_prefs), Keys = [(OemComma, Ctrl)] });
         Add(new()
         {
@@ -372,6 +381,7 @@ public sealed partial class DocumentWindow : Window
 
     public void RefreshCommands()
     {
+        if (_windowClosed) return;   // Run() refreshes after a command, and the command may have closed the window
         foreach (var (item, c) in _menuItems)
         {
             item.IsEnabled = c.CanExecute();
@@ -470,6 +480,7 @@ public sealed partial class DocumentWindow : Window
             Item("selectInstantAlphaTool"), Sep(), annotate, Sep(),
             Item("rotateLeft"), Item("rotateRight"), Item("flipHorizontal"), Item("flipVertical"), Item("cropToSelection"), Sep(),
             Item("assignProfile"), Item("showLocationInfo")));
+        MainMenuBar.Items.Add(WindowMenu());
         RefreshCommands();
     }
 
@@ -693,26 +704,35 @@ public sealed partial class DocumentWindow : Window
 
     // MARK: Files
 
-    private async Task OpenWithPicker()
+    private async Task OpenWithPicker(bool asTabs = false)
     {
         var picker = new FileOpenPicker { ViewMode = PickerViewMode.Thumbnail, SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Hwnd);
         var files = await picker.PickMultipleFilesAsync();
-        if (files.Count > 0) await OpenPaths(files.Select(f => f.Path).ToList());
+        if (files.Count > 0) await OpenPaths(files.Select(f => f.Path).ToList(), asTabs);
     }
 
     internal Task OpenPath(string path) => OpenPaths([path]);
 
     /// <summary>
     /// Files opened together share one window unless "Open each file in its own window" is on (openGroup in
-    /// DocumentController.swift). This window takes them when it is empty.
+    /// DocumentController.swift). This window takes them when it is empty, or as tabs when "Open documents in tabs" is on
+    /// or <paramref name="asTabs"/> asks for it (New Tab, "+", files handed over from Explorer).
     /// </summary>
-    internal async Task OpenPaths(IReadOnlyList<string> paths)
+    internal async Task OpenPaths(IReadOnlyList<string> paths, bool asTabs = false)
     {
         var members = new List<GroupMember>();
+        bool joinThisWindow = OpenRouting.AddAsTabs(_prefs.OpenDocumentsInTabs, _prefs.OpenEachFileInOwnWindow, asTabs);
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            // As tabs, a file that is open already (in any window) is shown instead of being opened twice.
+            if (joinThisWindow && FindOpenFile(path) is var (window, index))
+            {
+                window.SwitchTo(index);
+                if (window != this) window.BringToFront();
+                continue;
+            }
             try
             {
                 members.Add(await LoadMember(path));
@@ -725,8 +745,9 @@ public sealed partial class DocumentWindow : Window
             }
         }
         if (members.Count == 0) return;
-        bool together = !_prefs.OpenEachFileInOwnWindow;
-        DocumentWindow? target = _group.Members.Count == 0 ? this : null;
+        bool together = !_prefs.OpenEachFileInOwnWindow || asTabs;
+        bool wasEmpty = _group.Members.Count == 0;
+        DocumentWindow? target = wasEmpty || joinThisWindow ? this : null;
         foreach (var member in members)
         {
             if (target is null)
@@ -737,8 +758,10 @@ public sealed partial class DocumentWindow : Window
             target.AddMember(member);
             if (!together) target = null;
         }
-        // The sidebar lists the documents of a group.
-        if (together && members.Count > 1) target?.ShowSidebar(SidebarMode.Thumbnails);
+        // The sidebar lists the documents of a group (not when tabs are added to a window that is already showing documents).
+        if (together && members.Count > 1 && target is not null && (target != this || wasEmpty)) target.ShowSidebar(SidebarMode.Thumbnails);
+        // A new tab is shown at once (the first of several).
+        if (!wasEmpty && target == this) SwitchTo(_group.IndexOf(members[0]));
     }
 
     private async Task<GroupMember> LoadMember(string path) => await Task.Run(() => IsPdf(path)
@@ -850,8 +873,7 @@ public sealed partial class DocumentWindow : Window
             foreach (var member in _group.Members.ToList())
                 if (!await PrepareCloseAsync(member)) return;
             SaveViewStates();
-            _closeConfirmed = true;
-            Close();
+            CloseWindow();
         }
         finally
         {
@@ -860,11 +882,19 @@ public sealed partial class DocumentWindow : Window
     }
 
     private bool _closing;
+    private bool _windowClosed;
+
+    /// <summary>Closes without asking (the documents were dealt with). Commands that closed their window must not refresh it afterwards.</summary>
+    private void CloseWindow()
+    {
+        _windowClosed = true;
+        _closeConfirmed = true;
+        Close();
+    }
 
     /// <summary>Snapshot mode: close without prompting.</summary>
     internal void ForceClose()
     {
-        _closeConfirmed = true;
-        Close();
+        CloseWindow();
     }
 }

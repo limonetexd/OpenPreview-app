@@ -41,6 +41,29 @@ public sealed class DocumentGroup
         if (i >= 0) _members[i] = now;
     }
 
+    public int IndexOf(GroupMember member) => _members.IndexOf(member);
+
+    /// <summary>
+    /// Puts the members in the given order (the tab strip's order after a drag); the shown member stays shown. False, and
+    /// nothing changes, unless <paramref name="order"/> holds exactly the members of the group.
+    /// </summary>
+    public bool Reorder(IReadOnlyList<GroupMember> order)
+    {
+        if (order.Count != _members.Count || order.Distinct().Count() != order.Count || order.Any(m => !_members.Contains(m))) return false;
+        var current = Current;
+        _members.Clear();
+        _members.AddRange(order);
+        if (current is not null) CurrentIndex = _members.IndexOf(current);
+        return true;
+    }
+
+    /// <summary>Index <paramref name="delta"/> places from the shown member, wrapping round (Ctrl+Tab); null with fewer than two members.</summary>
+    public int? Cycle(int delta)
+    {
+        if (_members.Count < 2 || CurrentIndex < 0) return null;
+        return ((CurrentIndex + delta) % _members.Count + _members.Count) % _members.Count;
+    }
+
     public bool Select(int index)
     {
         if (index < 0 || index >= _members.Count || index == CurrentIndex) return false;

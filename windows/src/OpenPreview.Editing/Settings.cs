@@ -107,6 +107,13 @@ public sealed class Prefs(ISettingsStore store)
     /// <summary>Settings › Images "Open each file in its own window" (default off: groups open in one window, M7).</summary>
     public bool OpenEachFileInOwnWindow { get => GetBool(OpensNewWindowPerDocument, false); set => SetBool(OpensNewWindowPerDocument, value); }
 
+    /// <summary>
+    /// Settings › General "Open documents in tabs" (default on; inferred, not a Preview setting): files opened from Explorer
+    /// or the Open dialog join a window as tabs instead of getting a window each. On because tabs were asked for and it is
+    /// what Notepad, Terminal and Edge do; one click turns it off.
+    /// </summary>
+    public bool OpenDocumentsInTabs { get => GetBool("OPOpenDocumentsInTabs", true); set => SetBool("OPOpenDocumentsInTabs", value); }
+
     /// <summary>macOS "Ask to keep changes when closing documents" (off by default): when on, there is no autosave.</summary>
     public bool AskToKeepChanges { get => GetBool("OPAskToKeepChanges", false); set => SetBool("OPAskToKeepChanges", value); }
 

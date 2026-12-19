@@ -72,6 +72,9 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | No own preview handler or thumbnail provider (M9 skipped, user's decision); the installer brings PowerToys and the HEIF/HEVC extensions instead | On this PC PowerToys already gives PDF preview and thumbnails and Windows gives HEIC thumbnails. Our HEIC decoding is the same Windows codec, so M9 would add nothing without it. |
 | 2026-11-29 | Packaging is a per-user installer in PowerShell (`windows/installer`), not an MSIX | An MSIX needs a certificate trusted machine-wide (administrator) or Developer Mode; this needs neither, and the helper's Run entry and the file associations work as they are. |
 | 2026-12-19 | The project lives in a private GitHub repository (remote `origin`, branch `main`); every commit is pushed | The user's request. Keep it private: `reference/` holds Apple-derived listings (disassembly, class-dump headers), and two of them contain a temp path with a user name. Clean that up before ever making the repository public. |
+| 2026-12-19 | Tabs: a tab is one member of the window's `DocumentGroup` (one document), not a window. The strip (`TabView`) is a row of its own under the menu bar and appears with the second document | Reuses M7 (one view per document, sidebar, autosave of every member, Go menu, `PrepareCloseAsync`). Preview's own tabs are whole windows (AppKit), but how they behave is not in `reference/`: inferred. A strip inside the TitleBar control would need hand-made drag regions and would push the title and subtitle out; a row below the toolbar is where macOS puts its tab bar, leaves `TitleBarFit` untouched and costs 40 px only while two or more documents are open. |
+| 2026-12-19 | Keys: Ctrl+W = Close Tab (the old Close Selected), Close Window moves to Ctrl+Shift+W; Ctrl+T = New Tab…, Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+F4 = Close Tab | Edge/Notepad/Terminal habits. With one document Close Tab closes the window. The TabView's own Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+F4 accelerators are removed so every key has one handler. |
+| 2026-12-19 | Settings › General "Open documents in tabs", on by default. Open (dialog, Recent, Open with) adds tabs to the window it is used in; a second launch of OpenPreview (Explorer, the spacebar helper) hands its files to the running one (`SingleInstance`: named mutex, current-user named pipe) which adds them to the window used last. Off: windows as before. "Open each file in its own window" (Images) still wins. A file that is already open is shown, not opened twice | Tabs were asked for and it is what Notepad, Terminal and Edge do; one click turns it off. Two copies of one file would autosave over each other. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |
@@ -108,6 +111,12 @@ Automation) and `--do ui:capture:<file>.png` (the dialog or panel rendered with 
 Mica panels come out black). Each action line also gives its time and the time of the last display image.
 PDF actions (coordinates in page points, origin bottom-left): `pdfdrag`, `pdfclick`, `pdfhover`, `pdfwheel`, `pdfpage`,
 `pdfmode`, `pdfzoom`, `pdfkey`, `pdfsearch`, `pdfmarkup`, `pdfendtext`, `pdfsave`.
+Tabs: `--group` opens the files as tabs of one window; `tabs` (strip, selection, Window menu, setting), `tab:<n>`, `closetab:<n>`,
+`newtab:<path>[|<path>]`, `open:<path>` (as the Open dialog: goes by the settings), `dragtab:<from>,<to>`, `forward:<path>`
+(what a second launch does), `wait:<seconds>`, and the commands `showNextTab`, `showPreviousTab`, `moveTabToNewWindow`,
+`mergeAllWindows`, `closeSelected`; `titlebar` as before. `--instance <name>` gives a run a private single-instance name: start the
+run with it and a `wait:` action, then start `OpenPreview.exe --instance <name> <files>` meanwhile to see a second launch hand over.
+Use Windows-style paths (`C:/...`) inside `--do` values; bash only converts whole arguments.
 
 ## Layout
 | Path | What |
@@ -116,7 +125,7 @@ PDF actions (coordinates in page points, origin bottom-left): `pdfdrag`, `pdfcli
 | `windows/src/PreviewCore` | Ported algorithms (net10.0, no UI) |
 | `windows/src/OpenPreview.Pdf` | MuPDF wrapper: `PdfDocument` (pages, text, search, annotations, save, redaction), `PdfTools`, `PdfExportCodec` |
 | `windows/native` | `build.ps1` (MuPDF + shim into `build/out/<arch>/openpreview_mupdf.dll`), `shim/opdf.c`, MSBuild targets that copy the DLL |
-| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands), `Views/` (ImageView canvas, MarkupBar, dialogs, icons; panels `PanelWindow`, `AdjustColorPanel`, `InspectorPanel`, `SettingsWindow`, `PanelDialogs` for Adjust Size, Assign Profile, Export), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
+| `windows/src/OpenPreview.App` | WinUI 3 app, exe name `OpenPreview.exe`: `DocumentWindow` (toolbar, menus, commands; `.Group.cs` documents, `.Tabs.cs` tabs, `.TitleBar.cs` title-bar fitting), `Views/` (ImageView canvas, MarkupBar, dialogs, icons; panels `PanelWindow`, `AdjustColorPanel`, `InspectorPanel`, `SettingsWindow`, `PanelDialogs` for Adjust Size, Assign Profile, Export), `Rendering/` (Win2D drawing context, tiles, text), `Services/` (clipboard, share), `SnapshotRun` |
 | `windows/src/OpenPreview.Editing` | Editor model (document, undo, selection and markup editing, viewport, settings, signatures; net10.0, no UI) |
 | `windows/src/OpenPreview.Peek` | Spacebar helper (M8): `Host/` (watcher, hotkey, tray), `Shell/` (Explorer selection, UIA, Open with, preview handlers), `Views/` (preview window and content views) |
 | `windows/src/OpenPreview.ShellExt` | Empty (M9 skipped) |
@@ -520,12 +529,51 @@ Default apps page and the icon in the Start menu, taskbar, tray and Explorer.
   wide, with a long file name and for a picture; a real capture of the window at 946 px shows a gap between the search
   box and the system buttons. Not checked: other display scalings (everything is in DIPs and uses the window's own
   `RightInset`) and right-to-left languages.
-- Tabs (asked 2026-12-19). Evidence in the RE: Preview calls `+[NSWindow setAllowsAutomaticWindowTabbing:]` with YES at
-  start-up (`reference/re/disasm.ann.txt`, near 0x10018e84e; the selector is in `strings.txt`). It sets no tabbing mode
-  or identifier, so its tabs are AppKit's own: the Window menu items (Show Tab Bar, Merge All Windows, Move Tab to New
-  Window…) and the "Prefer tabs" system setting belong to macOS, not to Preview, and are not in
-  `mainmenu-structure.txt`. Nothing else is known about how Preview behaves with tabs, so a Windows design is inferred.
-  Not built yet.
+- Tabs (asked 2026-12-19, done the same day). Evidence in the RE: Preview calls `+[NSWindow setAllowsAutomaticWindowTabbing:]`
+  with YES at start-up (`reference/re/disasm.ann.txt`, near 0x10018e84e; the selector is in `strings.txt`). It sets no tabbing
+  mode or identifier, so its tabs are AppKit's own: the Window menu items (Show Tab Bar, Merge All Windows, Move Tab to New
+  Window…) and the "Prefer tabs" system setting belong to macOS, not to Preview, and are not in `mainmenu-structure.txt`.
+  Nothing else is known about how Preview behaves with tabs, so everything below is **inferred** (marked so in the code).
+  - Design (see Decisions): a tab is a `DocumentGroup` member; strip = `TabView` in its own row under the menu bar, visible with
+    two or more documents; tab = icon (picture/PDF), name, a blue dot while edited (screen readers hear "name — Edited"),
+    path as tooltip, close button, middle-click close, right-click: Close Tab / Move Tab to New Window. Selecting goes through
+    `SwitchTo`; closing through `PrepareCloseAsync` (autosave or the Save prompt) per document; dragging inside the strip
+    reorders the group (`DocumentGroup.Reorder`); dropping a tab outside the strip moves it to a window of its own.
+  - Window menu (new): Show Next/Previous Tab, Move Tab to New Window, Merge All Windows, then the documents of the window with
+    the shown one checked. Go › Previous/Next Document (M7) are the same moves. A document that moves between windows keeps its
+    edits and undo history (the window unsubscribes from it first; `ImageView.Close`).
+  - Files: `OpenPreview.Editing/Tabs.cs` (`TabStrip`, `OpenRouting`, `RecentList`), `SingleInstance.cs` (`OpenRequest`,
+    `SingleInstance`), `DocumentGroup.Reorder/Cycle/IndexOf`, `Prefs.OpenDocumentsInTabs`; app: `DocumentWindow.Tabs.cs`.
+    `TitleBarFit` and `DocumentWindow.TitleBar.cs` did not change (the strip is outside the title bar).
+  - Also fixed on the way (it hit Ctrl+W): a command that closed its window ran `RefreshCommands()` on the closed window and threw
+    a NullReference (`AppWindow.Presenter`); closing now sets `_windowClosed` and `RefreshCommands` returns.
+  Verified: 548 tests pass (PreviewCore 89, Editing 344 of which 32 new for tabs, Pdf 53, Imaging 62). New logic was tested first:
+  group reorder/cycle/index, tab labels, the routing rule, already-open lookup, the last-used list, the open request (parse,
+  caps, relative paths refused), `SingleInstance` over a real pipe (first process only, delivery, five launches at once, nobody
+  listening, a garbage message). Scripted runs of the real app (`--snapshot`, scratch copies of the fixtures):
+  three documents (JPEG, PDF, TIFF) as tabs; selecting a tab through the strip switches view, menus and tool; `Window` list follows;
+  edit marks on the tabs; closing a tab autosaves the JPEG and the PDF in place (file hashes changed) and the strip disappears with
+  the last-but-one; Revert to Saved restores the file and rebuilds the tab; drag-reorder in the strip reorders the group and keeps the
+  shown document; Move Tab to New Window and Merge All Windows (undo/redo still work in the moved document); a second real process
+  (`OpenPreview.exe --instance <name> a.pdf b.png`) handed its files to the running one in 0.4 s (exit 0, two new tabs, the first
+  shown); with Settings › General "Open documents in tabs" unticked through the UI, Open makes a new window; opening a file that
+  is already open shows its tab; Ctrl+W on a single document in one of two windows closes just that window. `titlebar` reports
+  "fits" at 960, 800, 700, 560 and 420 px with five tabs (picture, PDF with its search box, a very long file name). Captures of the
+  window show the strip, the dot, scroll arrows at 420 px. Window and strip look: viewed in the captures only.
+  Not run (no real mouse or keyboard input in the harness): the keys Ctrl+T, Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Tab and
+  Ctrl+Shift+Tab; clicking a tab, its close button, middle-click, the context menu; dragging to reorder; dragging a tab out of the
+  strip (`TabDroppedOutside`); "+" and Ctrl+T (they open the file dialog); the Window menu with the mouse; double-clicking files in
+  Explorer with the installed app (the harness used a private `--instance` name; the real name is per Windows session).
+  Checks for the user: (1) open two files from Explorer one after the other: the second must become a tab and its window come to
+  the front (also from another virtual desktop or minimised); select five files and press Enter: five tabs, no extra windows;
+  (2) Ctrl+T, "+", Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W (closes the tab; the last tab closes the window), Ctrl+Shift+W (the window),
+  middle-click on a tab; edit a picture and see the dot, close its tab and reopen the file (autosaved); (3) drag a tab to reorder
+  it, drag one out of the strip (a new window should appear), Window › Merge All Windows; (4) untick Settings › General "Open
+  documents in tabs": files open in windows again.
+  Not done: dragging a tab into another window's strip (the strip accepts only its own tabs, since a ListView reorder needs
+  `AllowDrop`; a tab dropped on another window opens a window of its own, Merge All Windows covers the rest); the sidebar still
+  lists every document of the window with its pages, as in M7, next to the strip; Ctrl+1…8 to pick a tab (Ctrl+9 is Zoom to Fit);
+  tab previews; a tab strip inside the title bar. Known limit: a file handed over in the instant the last window closes is lost.
 
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.

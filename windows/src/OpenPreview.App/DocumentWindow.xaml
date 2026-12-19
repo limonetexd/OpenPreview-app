@@ -9,6 +9,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -27,12 +28,18 @@
 
         <MenuBar x:Name="MainMenuBar" Grid.Row="1" />
 
-        <Border x:Name="MarkupBarHost" Grid.Row="2" Visibility="Collapsed"
+        <!-- Document tabs (inferred design; Preview's own are AppKit's): one tab per document of the window, shown from the
+             second document on. A row of its own, as the tab bar sits below the toolbar on macOS, so the title bar and its
+             fitting (TitleBarFit) stay as they are. -->
+        <TabView x:Name="DocTabs" Grid.Row="2" Visibility="Collapsed" VerticalAlignment="Top" TabWidthMode="Equal"
+                 CloseButtonOverlayMode="Auto" IsAddTabButtonVisible="True" CanReorderTabs="True" CanDragTabs="True" AllowDropTabs="True" />
+
+        <Border x:Name="MarkupBarHost" Grid.Row="3" Visibility="Collapsed"
                 BorderThickness="0,1,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 Background="{ThemeResource LayerFillColorDefaultBrush}" />
 
         <!-- Sidebar (hidden by default), its resize handle and the documents. -->
-        <Grid Grid.Row="3">
+        <Grid Grid.Row="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarColumn" Width="0" />
                 <ColumnDefinition Width="Auto" />

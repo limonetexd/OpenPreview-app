@@ -29,6 +29,8 @@ public sealed partial class DocumentWindow
 {
     private readonly DocumentGroup _group = new();
     private readonly Dictionary<GroupMember, FrameworkElement> _views = [];
+    /// <summary>Unsubscribes the window from a document (when it is closed, reverted or handed to another window).</summary>
+    private readonly Dictionary<GroupMember, Action> _detach = [];
     private Sidebar? _sidebar;
     private ContactSheet? _contactSheet;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer _autosave = null!;
@@ -112,9 +114,18 @@ public sealed partial class DocumentWindow
         {
             doc.TextRasterizer = Win2DTextRasterizer.Shared;
             var view = new ImageView(doc, Tools, _prefs, _signatures);
-            doc.ContentChanged += (_, _) => DocumentChanged();
+            EventHandler onContent = (_, _) => DocumentChanged();
             // The change count moves after the undo action ran, so the "Edited" title is refreshed here too.
-            doc.UndoManager.Changed += (_, _) => { DocumentChanged(); ScheduleAutosave(); };
+            EventHandler<UndoChange> onUndo = (_, _) => { DocumentChanged(); ScheduleAutosave(); };
+            doc.ContentChanged += onContent;
+            doc.UndoManager.Changed += onUndo;
+            // A document can move to another window (tabs): this window must stop following it then.
+            _detach[member] = () =>
+            {
+                doc.ContentChanged -= onContent;
+                doc.UndoManager.Changed -= onUndo;
+                view.Close();
+            };
             view.SelectionFinished += (_, _) => { UpdateTitle(); RefreshCommands(); };
             view.Editor.SelectionChanged += (_, _) => RefreshCommands();
             view.ViewportChanged += (_, _) => RefreshCommands();
@@ -132,9 +143,18 @@ public sealed partial class DocumentWindow
         }
         var pdf = member.Pdf!;
         var pane = new PdfView(pdf, Tools, _prefs, _signatures, () => Hwnd);
-        pdf.Changed += (_, _) => DocumentChanged();
-        pdf.StateChanged += (_, _) => { UpdateTitle(); RefreshCommands(); };
-        pdf.UndoManager.Changed += (_, _) => { UpdateTitle(); RefreshCommands(); ScheduleAutosave(); };
+        EventHandler<PdfDocumentChange> onChanged = (_, _) => DocumentChanged();
+        EventHandler onState = (_, _) => { UpdateTitle(); RefreshCommands(); };
+        EventHandler<UndoChange> onUndoChanged = (_, _) => { UpdateTitle(); RefreshCommands(); ScheduleAutosave(); };
+        pdf.Changed += onChanged;
+        pdf.StateChanged += onState;
+        pdf.UndoManager.Changed += onUndoChanged;
+        _detach[member] = () =>
+        {
+            pdf.Changed -= onChanged;
+            pdf.StateChanged -= onState;
+            pdf.UndoManager.Changed -= onUndoChanged;
+        };
         pane.ViewportChanged += (_, _) => RefreshCommands();
         pane.PageChanged += (_, _) =>
         {
@@ -227,22 +247,23 @@ public sealed partial class DocumentWindow
         _sidebar?.SelectPage(CurrentPage);
     }
 
-    private void DisposeView(GroupMember member)
+    /// <param name="disposeDocument">False when the document moves to another window (tabs) and lives on there.</param>
+    private void DisposeView(GroupMember member, bool disposeDocument = true)
     {
+        if (_detach.Remove(member, out var detach)) detach();
         if (_views.Remove(member, out var view))
         {
             ContentHost.Children.Remove(view);
             (view as PdfView)?.Close();
         }
-        member.Pdf?.Dispose();
+        if (disposeDocument) member.Pdf?.Dispose();
     }
 
     private void RemoveMember(GroupMember member)
     {
         if (!_group.IsGroup)
         {
-            _closeConfirmed = true;
-            Close();
+            CloseWindow();
             return;
         }
         _group.Remove(member);
@@ -518,7 +539,9 @@ public sealed partial class DocumentWindow
 
         // File
         Add(new() { Id = "newFromClipboard", Text = "New from Clipboard", Execute = NewFromClipboard, CanExecute = ImageClipboard.HasImage, Keys = [(VirtualKey.N, Ctrl)] });
-        Add(new() { Id = "closeSelected", Text = "Close Selected", Execute = () => _ = CloseSelectedAsync(), CanExecute = () => _group.IsGroup, Keys = [(VirtualKey.W, Ctrl | Shift)] });
+        // Preview's Close Selected (the document of a group); with tabs it is the usual Close Tab on Ctrl+W, and Close Window
+        // moves to Ctrl+Shift+W (as in Edge and Notepad). With one document both close the window.
+        Add(new() { Id = "closeSelected", Text = "Close Tab", Execute = () => _ = CloseSelectedAsync(), Keys = [(VirtualKey.W, Ctrl), (VirtualKey.F4, Ctrl)] });
         bool OnDisk() => _group.Current?.FilePath is { } p && File.Exists(p);
         Add(new() { Id = "revertDocumentToSaved", Text = "Revert to Saved…", Execute = () => _ = RevertAsync(), CanExecute = () => OnDisk() && (_group.Current!.IsEdited || Versions.Has(_group.Current.FilePath!)) });
         Add(new() { Id = "renameDocument", Text = "Rename…", Execute = () => _ = RenameAsync(), CanExecute = OnDisk });
@@ -557,7 +580,7 @@ public sealed partial class DocumentWindow
         var clear = new MenuFlyoutItem { Text = "Clear Menu", IsEnabled = recent.Items.Count > 0 };
         clear.Click += (_, _) => { _prefs.ClearRecentFiles(); BuildUi(); };
         recent.Items.Add(clear);
-        return [Item("newFromClipboard"), Item("openDocument"), recent, Sep(), Item("performClose"), Item("closeSelected")];
+        return [Item("newFromClipboard"), Item("newTab"), Item("openDocument"), recent, Sep(), Item("closeSelected"), Item("performClose")];
     }
 
     private MenuFlyoutItemBase[] FileSaveItems() =>
@@ -640,19 +663,7 @@ public sealed partial class DocumentWindow
         return choice != SaveChoice.Save || await SaveAsync();
     }
 
-    private async Task CloseSelectedAsync()
-    {
-        if (!_group.IsGroup)
-        {
-            await RequestCloseAsync();
-            return;
-        }
-        var member = _group.Current!;
-        EndEditing();
-        if (!await PrepareCloseAsync(member)) return;
-        SaveViewState(member);
-        RemoveMember(member);
-    }
+    private Task CloseSelectedAsync() => _group.Current is { } member ? CloseTabAsync(member) : RequestCloseAsync();
 
     private async Task RevertAsync()
     {

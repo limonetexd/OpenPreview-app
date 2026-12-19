@@ -112,8 +112,9 @@ public sealed partial class ImageView : UserControl, ICanvasHost
             if (Editor.Selection is not null) { if (!_antsTimer.IsRunning) _antsTimer.Start(); }
             else _antsTimer.Stop();
         };
-        document.ContentChanged += (_, _) => ReloadContent();
-        prefs.Changed += (_, _) => ReloadContent();
+        _onContentChanged = (_, _) => ReloadContent();
+        document.ContentChanged += _onContentChanged;
+        prefs.Changed += _onContentChanged;
         ActualThemeChanged += (_, _) => _canvas.Invalidate();
         Unloaded += (_, _) =>
         {
@@ -123,6 +124,15 @@ public sealed partial class ImageView : UserControl, ICanvasHost
             _canvas.RemoveFromVisualTree();
         };
         ReloadContent();
+    }
+
+    private readonly EventHandler _onContentChanged;
+
+    /// <summary>Stops following the document and the settings (the document moved to another window, or was closed).</summary>
+    public void Close()
+    {
+        Document.ContentChanged -= _onContentChanged;
+        Prefs.Changed -= _onContentChanged;
     }
 
     public ImageDocument Document { get; }

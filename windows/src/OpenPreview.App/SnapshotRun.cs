@@ -49,6 +49,7 @@ internal sealed partial class SnapshotRun
             if (args[k] == "--do" && k + 1 < args.Length) run._actions.Add(args[++k]);
             else if (args[k] == "--size" && k + 1 < args.Length && Doubles(args[++k]) is [var w, var h]) run._size = new SizeD(w, h);
             else if (args[k] == "--group") run._group = true;
+            else if (args[k] == "--instance" && k + 1 < args.Length) k++;   // read by App (a private single-instance name)
             else run._files.Add(Path.GetFullPath(args[k]));
         }
         DocumentWindow.VersionRoot = Path.Combine(run._outDir, "versions");
@@ -82,8 +83,15 @@ internal sealed partial class SnapshotRun
                 Log($"start {a}");
                 string result;
                 var clock = System.Diagnostics.Stopwatch.StartNew();
+                // wait:<seconds> lets another process (a second launch handing files over) act meanwhile.
+                if (a.StartsWith("wait:", StringComparison.Ordinal) && double.TryParse(a[5..], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(seconds));
+                    Log($"action {a}: ok");
+                    continue;
+                }
                 try { result = Perform(w, a) ? "ok" : "not handled"; }
-                catch (Exception e) { result = "error: " + e.Message; }
+                catch (Exception e) { result = "error: " + e.Message + " at " + e.StackTrace?.Split('\n').FirstOrDefault()?.Trim(); }
                 long ms = clock.ElapsedMilliseconds;
                 await Task.Delay(350);
                 foreach (var (root, name) in _pendingCaptures) await SaveXaml(root, name);
@@ -341,6 +349,30 @@ internal sealed partial class SnapshotRun
                 return true;
             case "titletree":
                 Log($"{w.DescribeTitleBarTree()}");
+                return true;
+            // Tabs. tabs: the strip, the Window menu and the group; tab:<n> selects the n-th tab through the strip (1-based);
+            // closetab:<n> closes it (autosave or prompt first); newtab:<path>[|<path>] opens files as tabs of this window;
+            // dragtab:<from>,<to> moves a tab item as a drag does; forward:<path>[|<path>] is what a second launch from
+            // Explorer does (the window used last takes the files); wait:<seconds> pauses the run.
+            case "tabs":
+                Log($"  {w.DescribeTabs()}");
+                return true;
+            case "tab" when nums.Length >= 1:
+                w.SelectTab((int)nums[0] - 1);
+                return true;
+            case "closetab" when nums.Length >= 1 && (int)nums[0] >= 1 && (int)nums[0] <= w.Group.Members.Count:
+                _ = w.CloseTabAsync(w.Group.Members[(int)nums[0] - 1]);
+                return true;
+            case "open":   // what the Open dialog does with its result (not an explicit New Tab): goes by the settings
+                _ = w.OpenPaths(arg.Split('|').Select(Path.GetFullPath).ToList());
+                return true;
+            case "newtab":
+                _ = w.OpenPaths(arg.Split('|').Select(Path.GetFullPath).ToList(), asTabs: true);
+                return true;
+            case "dragtab" when nums.Length >= 2:
+                return w.DragTab((int)nums[0] - 1, (int)nums[1] - 1);
+            case "forward":
+                DocumentWindow.OpenForwarded(arg.Split('|').Select(Path.GetFullPath).ToList());
                 return true;
             case "revert" when w.Group.Current is { FilePath: { } path } member:
                 _ = w.RevertToSavedAsync(member, path);

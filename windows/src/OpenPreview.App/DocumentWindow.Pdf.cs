@@ -217,6 +217,7 @@ public sealed partial class DocumentWindow
             Item("selectTextSelectionTool"), Item("selectRectangularSelectionTool"), Item("selectRedactTool"), Sep(),
             annotate, Sep(), Item("addBookmark"), Sep(),
             Item("rotateLeft"), Item("rotateRight"), Item("cropToSelection")));
+        MainMenuBar.Items.Add(WindowMenu());
 
         RefreshCommands();
     }
