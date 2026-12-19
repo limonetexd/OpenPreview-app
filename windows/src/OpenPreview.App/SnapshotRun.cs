@@ -336,6 +336,12 @@ internal sealed partial class SnapshotRun
             case "describe":
                 Log($"  {w.DescribeGroup()}");
                 return true;
+            case "titlebar":
+                Log($"  {w.DescribeTitleBar()}");
+                return true;
+            case "titletree":
+                Log($"{w.DescribeTitleBarTree()}");
+                return true;
             case "revert" when w.Group.Current is { FilePath: { } path } member:
                 _ = w.RevertToSavedAsync(member, path);
                 return true;

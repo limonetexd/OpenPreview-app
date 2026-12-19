@@ -290,7 +290,7 @@ public sealed partial class DocumentWindow
 
         var search = new AutoSuggestBox
         {
-            PlaceholderText = "Search", Width = 170, VerticalAlignment = VerticalAlignment.Center,
+            PlaceholderText = "Search", Width = SearchBoxWidth, VerticalAlignment = VerticalAlignment.Center,
             QueryIcon = new SymbolIcon(Symbol.Find), Margin = new Thickness(4, 0, 0, 0),
         };
         AutomationProperties.SetName(search, "Search");

@@ -59,6 +59,7 @@ public sealed partial class DocumentWindow : Window
         _signatures = signatures;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        SetUpTitleBarFit();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "OpenPreview.ico"));   // taskbar and Alt+Tab
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         if (AppWindow.Presenter is OverlappedPresenter op)
@@ -153,11 +154,13 @@ public sealed partial class DocumentWindow : Window
         {
             Title = AppTitleBar.Title = "OpenPreview";
             AppTitleBar.Subtitle = "";
+            QueueTitleBarFit();
             return;
         }
         Title = member.DisplayName;
         AppTitleBar.Title = member.IsEdited ? $"{member.DisplayName} — Edited" : member.DisplayName;
         AppTitleBar.Subtitle = _group.Subtitle ?? (member.IsPdf ? PdfEdit?.Subtitle ?? "" : Subtitle(member.Image!));
+        QueueTitleBarFit();
     }
 
     internal static string Subtitle(ImageDocument doc)
@@ -235,6 +238,7 @@ public sealed partial class DocumentWindow : Window
             MainMenuBar.Items.Add(Menu("File", [.. FileOpenItems(), Sep(), Item("showPreferences")]));
         }
         RefreshCommands();
+        QueueTitleBarFit();
     }
 
     private void AddCommonCommands()

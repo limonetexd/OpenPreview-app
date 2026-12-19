@@ -509,6 +509,24 @@ Verified: 507 tests pass; snapshots of the published and installed helper show "
 installed over the previous version, both programs carry the new icon and the helper runs. Not verified on screen: the
 Default apps page and the icon in the Start menu, taskbar, tray and Explorer.
 
+### Fixes after M10
+- 2026-12-19: the search box ran under the system buttons (the user's report: 31 DIPs at a 944-px window, 15 at the
+  default 960 px, 200 with a long file name). The TitleBar control lays the title out in a column of its own size, so
+  nothing gave way. `TitleBarFit` (`OpenPreview.Editing`, 9 tests) decides how the width is shared: the search box shrinks
+  to a minimum first, then a long title is trimmed, the subtitle goes and the tools hide from left to right (all of them
+  are in the menus too; order inferred). `DocumentWindow.TitleBar.cs` applies it on every resize and title or toolbar
+  change.
+  Verified: 312 Editing tests pass; the scripted `titlebar` action reports "fits" at 420, 560, 700, 800, 944 and 960 px
+  wide, with a long file name and for a picture; a real capture of the window at 946 px shows a gap between the search
+  box and the system buttons. Not checked: other display scalings (everything is in DIPs and uses the window's own
+  `RightInset`) and right-to-left languages.
+- Tabs (asked 2026-12-19). Evidence in the RE: Preview calls `+[NSWindow setAllowsAutomaticWindowTabbing:]` with YES at
+  start-up (`reference/re/disasm.ann.txt`, near 0x10018e84e; the selector is in `strings.txt`). It sets no tabbing mode
+  or identifier, so its tabs are AppKit's own: the Window menu items (Show Tab Bar, Merge All Windows, Move Tab to New
+  Window…) and the "Prefer tabs" system setting belong to macOS, not to Preview, and are not in
+  `mainmenu-structure.txt`. Nothing else is known about how Preview behaves with tabs, so a Windows design is inferred.
+  Not built yet.
+
 ## Known problems / open items
 - PowerToys Peek with Space activation reacts to the same key as the spacebar helper: use one of them.
 - HEIC/HEIF rotate/flip is not lossless (rewriting irot/imir not implemented): `CopyLosslessly` throws; the app must
