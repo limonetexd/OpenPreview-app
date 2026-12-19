@@ -71,6 +71,7 @@ Plan: `docs/WINDOWS_PLAN.md`. Update this file at the end of every milestone, th
 | 2026-11-29 | No open or close animation: the preview window is cloaked until drawn and disappears on close | Resizing the WinUI window every frame showed black areas (the user's recording); the user allowed removing it. |
 | 2026-11-29 | No own preview handler or thumbnail provider (M9 skipped, user's decision); the installer brings PowerToys and the HEIF/HEVC extensions instead | On this PC PowerToys already gives PDF preview and thumbnails and Windows gives HEIC thumbnails. Our HEIC decoding is the same Windows codec, so M9 would add nothing without it. |
 | 2026-11-29 | Packaging is a per-user installer in PowerShell (`windows/installer`), not an MSIX | An MSIX needs a certificate trusted machine-wide (administrator) or Developer Mode; this needs neither, and the helper's Run entry and the file associations work as they are. |
+| 2026-12-19 | The project lives in a private GitHub repository (remote `origin`, branch `main`); every commit is pushed | The user's request. Keep it private: `reference/` holds Apple-derived listings (disassembly, class-dump headers), and two of them contain a temp path with a user name. Clean that up before ever making the repository public. |
 
 ## Toolchain (checked 2026-11-23; C++ added 2026-11-29)
 | Item | State |

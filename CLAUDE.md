@@ -21,7 +21,8 @@ reference implementation. The current job is the Windows port. Follow `docs/WIND
   A milestone is not done with failing or skipped tests.
 - Verify on real Windows (the user's PC). Say exactly what was run: unit test, app launch, manual click-through.
   A successful build alone proves nothing.
-- Commit at the end of each milestone, with message `M<n>: <summary>`. Never push or force-push without being asked.
+- Commit at the end of each milestone, with message `M<n>: <summary>`, and push `main` to `origin` (the private GitHub
+  repository) after every commit. Never force-push.
 - Never edit `macos/` from Windows except to fix the spec. It is the reference.
 - Privacy: no user names, emails or paths in test files, commits or generated documents. PDF annotation authors
   are written only when "Add name to annotations" is on (PDFKit and WinUI defaults may fill it in — clear it).
